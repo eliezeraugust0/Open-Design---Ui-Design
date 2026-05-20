@@ -226,6 +226,7 @@ jobs:
           pnpm --filter @open-design/platform test
           pnpm --filter @open-design/sidecar test
           pnpm --filter @open-design/sidecar-proto test
+          pnpm --filter @open-design/plugin-runtime test
 
   tools_workspace_tests:
     name: Tools workspace tests
