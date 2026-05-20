@@ -9,6 +9,7 @@ import {
   analyzeDeployPlan,
   buildDeployFilePlan,
   buildDeployFileSet,
+  buildVercelRoutingConfig,
   checkDeploymentUrl,
   chunkCloudflarePagesAssetUploads,
   CLOUDFLARE_PAGES_ASSET_MAX_BYTES,
@@ -645,6 +646,269 @@ describe('deploy plan and analyzer', () => {
     expect(plan.files.map((f) => f.file)).toEqual(['index.html']);
     expect(plan.missing).toEqual(['missing.png']);
     expect(plan.invalid).toEqual([]);
+  });
+
+  it('walks references inside supporting html pages so multi-page deploys ship their assets', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><meta name="viewport" content="width=device-width"><a href="pages/about.html">about</a>',
+    );
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['pages/about.html'],
+      }),
+    );
+    await mkdir(path.join(dir, 'pages'), { recursive: true });
+    await writeFile(path.join(dir, 'pages', 'about.html'), '<img src="logo.png">');
+    await writeFile(path.join(dir, 'pages', 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+    const planFiles = plan.files.map((f) => f.file);
+    expect(planFiles).toContain('pages/logo.png');
+    expect(plan.missing).toEqual([]);
+  });
+
+  it('preserves a user-supplied vercel.json while still emitting cleanUrls', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><a href="about.html">about</a>',
+    );
+    await writeFile(path.join(dir, 'about.html'), '<!doctype html><h1>About</h1>');
+    const userVercel = {
+      headers: [{ source: '/(.*)', headers: [{ key: 'X-Frame-Options', value: 'DENY' }] }],
+      redirects: [{ source: '/old', destination: '/about', permanent: true }],
+    };
+    await writeFile(path.join(dir, 'vercel.json'), JSON.stringify(userVercel));
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['about.html', 'vercel.json'],
+      }),
+    );
+
+    const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+    const emitted = plan.files.find((f) => f.file === 'vercel.json');
+    expect(emitted).toBeDefined();
+    const parsed = JSON.parse(Buffer.from(emitted!.data).toString('utf8'));
+    expect(parsed.cleanUrls).toBe(true);
+    expect(parsed.headers).toEqual(userVercel.headers);
+    expect(parsed.redirects).toEqual(userVercel.redirects);
+  });
+
+  it('falls back to cleanUrls vercel.json when user file is malformed JSON', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><a href="about.html">about</a>',
+    );
+    await writeFile(path.join(dir, 'about.html'), '<!doctype html><h1>About</h1>');
+    await writeFile(path.join(dir, 'vercel.json'), 'not json');
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['about.html', 'vercel.json'],
+      }),
+    );
+
+    const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+    const emitted = plan.files.find((f) => f.file === 'vercel.json');
+    expect(emitted).toBeDefined();
+    expect(JSON.parse(Buffer.from(emitted!.data).toString('utf8'))).toEqual({ cleanUrls: true });
+  });
+
+  it('falls back to cleanUrls vercel.json when user file is a JSON array', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><a href="about.html">about</a>',
+    );
+    await writeFile(path.join(dir, 'about.html'), '<!doctype html><h1>About</h1>');
+    await writeFile(path.join(dir, 'vercel.json'), JSON.stringify(['not', 'an', 'object']));
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['about.html', 'vercel.json'],
+      }),
+    );
+
+    const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+    const emitted = plan.files.find((f) => f.file === 'vercel.json');
+    expect(emitted).toBeDefined();
+    expect(JSON.parse(Buffer.from(emitted!.data).toString('utf8'))).toEqual({ cleanUrls: true });
+  });
+
+  it('preserves a root vercel.json that the manifest omits from supportingFiles', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><a href="about.html">about</a>',
+    );
+    await writeFile(path.join(dir, 'about.html'), '<!doctype html><h1>About</h1>');
+    const userVercel = {
+      headers: [{ source: '/(.*)', headers: [{ key: 'X-Frame-Options', value: 'DENY' }] }],
+      redirects: [{ source: '/old', destination: '/about', permanent: true }],
+    };
+    await writeFile(path.join(dir, 'vercel.json'), JSON.stringify(userVercel));
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['about.html'],
+      }),
+    );
+
+    const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+    const emitted = plan.files.find((f) => f.file === 'vercel.json');
+    expect(emitted).toBeDefined();
+    const parsed = JSON.parse(Buffer.from(emitted!.data).toString('utf8'));
+    expect(parsed.cleanUrls).toBe(true);
+    expect(parsed.headers).toEqual(userVercel.headers);
+    expect(parsed.redirects).toEqual(userVercel.redirects);
+  });
+
+  it('falls back to cleanUrls vercel.json when the root file is malformed JSON and absent from supportingFiles', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><a href="about.html">about</a>',
+    );
+    await writeFile(path.join(dir, 'about.html'), '<!doctype html><h1>About</h1>');
+    await writeFile(path.join(dir, 'vercel.json'), 'not json');
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['about.html'],
+      }),
+    );
+
+    const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+    const emitted = plan.files.find((f) => f.file === 'vercel.json');
+    expect(emitted).toBeDefined();
+    const parsed = JSON.parse(Buffer.from(emitted!.data).toString('utf8'));
+    expect(parsed.cleanUrls).toBe(true);
+    expect(parsed.headers).toBeUndefined();
+    expect(parsed.redirects).toBeUndefined();
+  });
+
+  it('falls back to cleanUrls vercel.json when the root file is a JSON array and absent from supportingFiles', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><a href="about.html">about</a>',
+    );
+    await writeFile(path.join(dir, 'about.html'), '<!doctype html><h1>About</h1>');
+    await writeFile(path.join(dir, 'vercel.json'), JSON.stringify(['not', 'an', 'object']));
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['about.html'],
+      }),
+    );
+
+    const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+    const emitted = plan.files.find((f) => f.file === 'vercel.json');
+    expect(emitted).toBeDefined();
+    const parsed = JSON.parse(Buffer.from(emitted!.data).toString('utf8'));
+    expect(parsed.cleanUrls).toBe(true);
+    expect(parsed.headers).toBeUndefined();
+    expect(parsed.redirects).toBeUndefined();
+  });
+
+  it('tolerates a non-ENOENT read error on the root vercel.json probe', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><a href="about.html">about</a>',
+    );
+    await writeFile(path.join(dir, 'about.html'), '<!doctype html><h1>About</h1>');
+    await mkdir(path.join(dir, 'vercel.json'));
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['about.html'],
+      }),
+    );
+
+    const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+    expect(plan.invalid).not.toContain('vercel.json');
+    const emitted = plan.files.find((f) => f.file === 'vercel.json');
+    expect(emitted).toBeDefined();
+    expect(JSON.parse(Buffer.from(emitted!.data).toString('utf8'))).toEqual({ cleanUrls: true });
+  });
+
+  it('warns once with the error code on a non-ENOENT vercel.json probe failure', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><a href="about.html">about</a>',
+    );
+    await writeFile(path.join(dir, 'about.html'), '<!doctype html><h1>About</h1>');
+    await mkdir(path.join(dir, 'vercel.json'));
+    await writeFile(
+      path.join(dir, 'index.html.artifact.json'),
+      JSON.stringify({
+        version: 1,
+        kind: 'html',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+        supportingFiles: ['about.html'],
+      }),
+    );
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const plan = await buildDeployFilePlan(projectsRoot, projectId, 'index.html');
+      const emitted = plan.files.find((f) => f.file === 'vercel.json');
+      expect(emitted).toBeDefined();
+      expect(JSON.parse(Buffer.from(emitted!.data).toString('utf8'))).toEqual({ cleanUrls: true });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0]?.[0]).toMatch(/EISDIR/);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('flags missing assets as broken-reference warnings', () => {
@@ -2303,3 +2567,173 @@ describe('deployment link readiness', () => {
     expect(isVercelProtectedResponse(new Response(null, { headers }), 'Authentication Required')).toBe(true);
   });
 });
+
+describe('vercel routing config for multi-page deploys', () => {
+  function htmlFile(file: string, body: string, sourcePath = file) {
+    return { file, data: Buffer.from(body, 'utf8'), contentType: 'text/html', sourcePath };
+  }
+
+  it('returns null for a single-page deploy file set', () => {
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><a href="https://example.com">x</a>', 'landing.html'),
+      { file: 'styles.css', data: Buffer.from('body{}'), contentType: 'text/css', sourcePath: 'styles.css' },
+    ]);
+    expect(result).toBeNull();
+  });
+
+  it('emits vercel.json with cleanUrls true when the file set has multiple html pages', () => {
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><h1>Landing</h1>', 'landing.html'),
+      htmlFile('pricing.html', '<!doctype html><h1>Pricing</h1>'),
+      htmlFile('about.html', '<!doctype html><h1>About</h1>'),
+    ]);
+    expect(result).not.toBeNull();
+    expect(result!.vercelJson.file).toBe('vercel.json');
+    expect(JSON.parse(Buffer.from(result!.vercelJson.data).toString('utf8'))).toEqual({ cleanUrls: true });
+    expect(result!.routes.sort()).toEqual(['/', '/about', '/pricing']);
+  });
+
+  it('rewrites intra-set anchor hrefs to clean routes and leaves external/hash/missing-target links alone', () => {
+    const pricingHtml =
+      '<a href="about.html">About</a>' +
+      '<a href="./about.html">About dot</a>' +
+      '<a href="missing.html">Missing</a>' +
+      '<a href="https://example.com/about.html">External</a>' +
+      '<a href="#section">Hash</a>' +
+      '<a href="mailto:hi@example.com">Mail</a>';
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><a href="pricing.html">Pricing</a>', 'landing.html'),
+      htmlFile('pricing.html', pricingHtml),
+      htmlFile('about.html', '<!doctype html><h1>About</h1>'),
+    ]);
+    expect(result).not.toBeNull();
+    const rewrittenPricing = result!.rewrittenHtml.get('pricing.html');
+    expect(rewrittenPricing).toBe(
+      '<a href="/about">About</a>' +
+      '<a href="/about">About dot</a>' +
+      '<a href="missing.html">Missing</a>' +
+      '<a href="https://example.com/about.html">External</a>' +
+      '<a href="#section">Hash</a>' +
+      '<a href="mailto:hi@example.com">Mail</a>',
+    );
+  });
+
+  it('rewrites the entry source name back to the root path', () => {
+    const pricingHtml = '<a href="landing.html">Home</a><a href="/landing.html">Abs home</a>';
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><h1>Landing</h1>', 'landing.html'),
+      htmlFile('pricing.html', pricingHtml),
+    ]);
+    const rewrittenPricing = result!.rewrittenHtml.get('pricing.html');
+    expect(rewrittenPricing).toBe('<a href="/">Home</a><a href="/">Abs home</a>');
+  });
+
+  it('resolves anchor hrefs relative to the current html file directory for nested deploys', () => {
+    const docsPageHtml =
+      '<a href="about.html">Sibling</a>' +
+      '<a href="./guide.html">Sibling dot</a>' +
+      '<a href="../index.html">Parent</a>' +
+      '<a href="/docs/about.html">Absolute</a>';
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><h1>Home</h1>'),
+      htmlFile('docs/page.html', docsPageHtml),
+      htmlFile('docs/about.html', '<!doctype html><h1>About</h1>'),
+      htmlFile('docs/guide.html', '<!doctype html><h1>Guide</h1>'),
+    ]);
+    const rewrittenPage = result!.rewrittenHtml.get('docs/page.html');
+    expect(rewrittenPage).toBe(
+      '<a href="/docs/about">Sibling</a>' +
+      '<a href="/docs/guide">Sibling dot</a>' +
+      '<a href="/">Parent</a>' +
+      '<a href="/docs/about">Absolute</a>',
+    );
+  });
+
+  it('collapses nested index.html to its parent directory route and rewrites sibling anchors to it', () => {
+    const docsAboutHtml =
+      '<a href="index.html">Docs Home</a>' +
+      '<a href="/docs/index.html">Abs Docs Home</a>';
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><h1>Home</h1>'),
+      htmlFile('docs/index.html', '<!doctype html><h1>Docs</h1>'),
+      htmlFile('docs/about.html', docsAboutHtml),
+    ]);
+    expect(result).not.toBeNull();
+    expect(result!.routes.sort()).toEqual(['/', '/docs', '/docs/about']);
+    const rewrittenAbout = result!.rewrittenHtml.get('docs/about.html');
+    expect(rewrittenAbout).toBe(
+      '<a href="/docs">Docs Home</a>' +
+      '<a href="/docs">Abs Docs Home</a>',
+    );
+  });
+
+  it('collapses nested index.htm to its parent directory route', () => {
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><h1>Home</h1>'),
+      htmlFile('docs/index.htm', '<!doctype html><h1>Docs</h1>'),
+      htmlFile('docs/about.html', '<!doctype html><h1>About</h1>'),
+    ]);
+    expect(result).not.toBeNull();
+    expect(result!.routes.sort()).toEqual(['/', '/docs', '/docs/about']);
+  });
+
+  it('collapses root-level index.htm to / symmetrically with index.html', () => {
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.htm', '<!doctype html><h1>Home</h1>'),
+      htmlFile('about.html', '<!doctype html><h1>About</h1>'),
+    ]);
+    expect(result).not.toBeNull();
+    expect(result!.routes.sort()).toEqual(['/', '/about']);
+  });
+
+  it('rewrites only the real href when a sibling data-href attribute is present', () => {
+    const pricingHtml =
+      '<a class="x" data-href="page.html" href="about.html">click</a>';
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><h1>Home</h1>'),
+      htmlFile('pricing.html', pricingHtml),
+      htmlFile('about.html', '<!doctype html><h1>About</h1>'),
+    ]);
+    const rewrittenPricing = result!.rewrittenHtml.get('pricing.html');
+    expect(rewrittenPricing).toBe(
+      '<a class="x" data-href="page.html" href="/about">click</a>',
+    );
+  });
+
+  it('preserves query strings and fragments when rewriting anchor hrefs', () => {
+    const pricingHtml =
+      '<a href="about.html?utm=x">Tracked</a>' +
+      '<a href="about.html#team">Fragment</a>' +
+      '<a href="about.html?utm=x#team">Both</a>';
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><h1>Home</h1>'),
+      htmlFile('pricing.html', pricingHtml),
+      htmlFile('about.html', '<!doctype html><h1>About</h1>'),
+    ]);
+    const rewrittenPricing = result!.rewrittenHtml.get('pricing.html');
+    expect(rewrittenPricing).toBe(
+      '<a href="/about?utm=x">Tracked</a>' +
+      '<a href="/about#team">Fragment</a>' +
+      '<a href="/about?utm=x#team">Both</a>',
+    );
+  });
+
+  it('leaves anchor-looking text inside script and comment regions unchanged while rewriting real anchors', () => {
+    const pricingHtml =
+      '<script>const tpl = \'<a href="about.html">Script</a>\';</script>' +
+      '<!-- <a href="about.html">Comment</a> -->' +
+      '<a href="about.html">Real</a>';
+    const result = buildVercelRoutingConfig([
+      htmlFile('index.html', '<!doctype html><h1>Home</h1>'),
+      htmlFile('pricing.html', pricingHtml),
+      htmlFile('about.html', '<!doctype html><h1>About</h1>'),
+    ]);
+    const rewrittenPricing = result!.rewrittenHtml.get('pricing.html');
+    expect(rewrittenPricing).toBe(
+      '<script>const tpl = \'<a href="about.html">Script</a>\';</script>' +
+      '<!-- <a href="about.html">Comment</a> -->' +
+      '<a href="/about">Real</a>',
+    );
+  });
+});
+

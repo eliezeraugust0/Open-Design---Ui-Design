@@ -315,7 +315,54 @@ export async function buildDeployFilePlan(projectsRoot: string, projectId: strin
       for (const ref of extractCssReferences(projectFile.buffer.toString('utf8'))) {
         pending.push({ ref, base: cssBase });
       }
+    } else if (/\.html?$/i.test(safePath)) {
+      const htmlBase = path.posix.dirname(safePath);
+      const htmlText = projectFile.buffer.toString('utf8');
+      for (const ref of extractHtmlReferences(htmlText)) {
+        pending.push({ ref, base: htmlBase });
+      }
+      for (const ref of extractInlineCssReferences(htmlText)) {
+        pending.push({ ref, base: htmlBase });
+      }
     }
+  }
+
+  if (!files.has('vercel.json') && !visited.has('vercel.json')) {
+    try {
+      const rootVercel = await readProjectFile(projectsRoot, projectId, 'vercel.json', options.metadata);
+      files.set('vercel.json', {
+        file: 'vercel.json',
+        data: rootVercel.buffer,
+        contentType: rootVercel.mime,
+        sourcePath: 'vercel.json',
+      });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== 'ENOENT') {
+        const message = (err as Error | undefined)?.message ?? String(err);
+        console.warn(
+          `daemon: failed to read project vercel.json (${code ?? 'unknown'}): ${message} — continuing with generated cleanUrls config`,
+        );
+      }
+    }
+  }
+
+  const fileList = Array.from(files.values());
+  const routing = buildVercelRoutingConfig(fileList);
+  if (routing) {
+    for (const [filePath, rewritten] of routing.rewrittenHtml) {
+      const existing = files.get(filePath);
+      if (existing) {
+        files.set(filePath, { ...existing, data: Buffer.from(rewritten, 'utf8') });
+      }
+    }
+    // Invariant: anchor rewrites above unconditionally point to clean routes,
+    // so the deploy plan must always carry a vercel.json with cleanUrls:true.
+    // Merge into the user's file when it is a plain object; otherwise the
+    // routing config takes precedence over malformed or non-object data.
+    const existingVercel = files.get(routing.vercelJson.file);
+    const mergedVercel = existingVercel ? mergeUserVercelJson(existingVercel) : null;
+    files.set(routing.vercelJson.file, mergedVercel ?? routing.vercelJson);
   }
 
   return {
@@ -324,6 +371,25 @@ export async function buildDeployFilePlan(projectsRoot: string, projectId: strin
     files: Array.from(files.values()),
     missing,
     invalid,
+  };
+}
+
+function mergeUserVercelJson(existing: DeployFile): DeployFile | null {
+  const text = Buffer.isBuffer(existing.data) || existing.data instanceof Uint8Array
+    ? Buffer.from(existing.data).toString('utf8')
+    : String(existing.data);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const merged = { ...(parsed as Record<string, unknown>), cleanUrls: true };
+  return {
+    ...existing,
+    data: Buffer.from(JSON.stringify(merged), 'utf8'),
+    contentType: 'application/json',
   };
 }
 
@@ -1410,6 +1476,88 @@ export function analyzeDeployPlan(input: {
 
 function formatMib(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+export type VercelRoutingConfig = {
+  vercelJson: DeployFile;
+  rewrittenHtml: Map<string, string>;
+  routes: string[];
+};
+
+export function buildVercelRoutingConfig(files: DeployFile[]): VercelRoutingConfig | null {
+  const htmlFiles = files.filter((f) => /\.html?$/i.test(f.file));
+  if (htmlFiles.length < 2) return null;
+
+  const routes: string[] = [];
+  const pathToRoute = new Map<string, string>();
+  for (const f of htmlFiles) {
+    const fileKey = f.file.replace(/^\/+/, '');
+    const route = htmlPathToCleanRoute(fileKey);
+    routes.push(route);
+    pathToRoute.set(fileKey, route);
+    const source = f.sourcePath ? f.sourcePath.replace(/^\/+/, '') : f.sourcePath;
+    // First-writer-wins when two emitted files share a sourcePath: htmlFiles
+    // is ordered by file insertion, so the earlier deploy path keeps the
+    // alias. Overwriting silently would let a later duplicate steal an
+    // anchor target the earlier file is rendering links to.
+    if (source && source !== fileKey && !pathToRoute.has(source)) {
+      pathToRoute.set(source, route);
+    }
+  }
+
+  const rewrittenHtml = new Map<string, string>();
+  for (const f of htmlFiles) {
+    const fileKey = f.file.replace(/^\/+/, '');
+    const original = Buffer.isBuffer(f.data) || f.data instanceof Uint8Array
+      ? Buffer.from(f.data).toString('utf8')
+      : String(f.data);
+    const rewritten = rewriteAnchorHrefsToCleanRoutes(original, pathToRoute, fileKey);
+    if (rewritten !== original) {
+      rewrittenHtml.set(fileKey, rewritten);
+    }
+  }
+
+  const vercelJson: DeployFile = {
+    file: 'vercel.json',
+    data: Buffer.from(JSON.stringify({ cleanUrls: true }), 'utf8'),
+    contentType: 'application/json',
+    sourcePath: 'vercel.json',
+  };
+
+  return { vercelJson, rewrittenHtml, routes };
+}
+
+function htmlPathToCleanRoute(filePath: string) {
+  if (/^index\.html?$/i.test(filePath)) return '/';
+  if (/\/index\.html?$/i.test(filePath)) return `/${filePath.replace(/\/index\.html?$/i, '')}`;
+  const stripped = filePath.replace(/\.html?$/i, '');
+  return `/${stripped}`;
+}
+
+function rewriteAnchorHrefsToCleanRoutes(html: string, pathToRoute: Map<string, string>, currentFile: string) {
+  const currentDir = path.posix.dirname(currentFile);
+  // Gate by absolute offset so anchor-looking text inside `<script>` /
+  // `<style>` / HTML comments stays verbatim. Without this, an inline
+  // script string literal or a stale commented-out `<a href="...">`
+  // would silently be rewritten, changing runtime JS behavior or
+  // mutating comment contents.
+  const rawTextRanges = htmlRawTextRanges(html);
+  return html.replace(/<a\b([^<>]*?\s)href\s*=\s*(["'])([^"']+)\2([^<>]*)>/gi, (match, pre, quote, href, post, offset) => {
+    if (isOffsetInRanges(Number(offset), rawTextRanges)) return match;
+    if (isExternalUrl(href)) return match;
+    if (href.startsWith('#')) return match;
+    const splitIdx = href.search(/[?#]/);
+    const pathnamePart = splitIdx >= 0 ? href.slice(0, splitIdx) : href;
+    const suffix = splitIdx >= 0 ? href.slice(splitIdx) : '';
+    if (!pathnamePart) return match;
+    const resolved = pathnamePart.startsWith('/')
+      ? pathnamePart.replace(/^\/+/, '')
+      : path.posix.normalize(`${currentDir}/${pathnamePart}`);
+    if (resolved.startsWith('..')) return match;
+    const route = pathToRoute.get(resolved);
+    if (!route) return match;
+    return `<a${pre}href=${quote}${route}${suffix}${quote}${post}>`;
+  });
 }
 
 // One-shot orchestrator: build the file plan, run the analyzer, and
