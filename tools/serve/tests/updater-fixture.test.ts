@@ -68,4 +68,65 @@ describe("updater fixture server", () => {
       await server.close();
     }
   });
+
+  it("exposes stable-channel metadata with releaseVersion and stableVersion", async () => {
+    const server = await startUpdaterFixtureServer({
+      channel: "stable",
+      version: "3.1.4",
+    });
+    try {
+      const metadataResponse = await fetch(server.info.metadataUrl);
+      expect(metadataResponse.ok).toBe(true);
+      const metadata = await metadataResponse.json() as {
+        baseVersion?: string;
+        betaNumber?: number;
+        betaVersion?: string;
+        channel?: string;
+        releaseVersion?: string;
+        stableVersion?: string;
+      };
+      expect(metadata.channel).toBe("stable");
+      expect(metadata.baseVersion).toBe("3.1.4");
+      expect(metadata.releaseVersion).toBe("3.1.4");
+      expect(metadata.stableVersion).toBe("3.1.4");
+      expect(metadata.betaNumber).toBeUndefined();
+      expect(metadata.betaVersion).toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("accepts nightly-shaped beta versions and reports the counter", async () => {
+    const server = await startUpdaterFixtureServer({
+      channel: "beta",
+      version: "5.0.0.nightly.42",
+    });
+    try {
+      const metadataResponse = await fetch(server.info.metadataUrl);
+      const metadata = await metadataResponse.json() as {
+        baseVersion?: string;
+        betaNumber?: number;
+        betaVersion?: string;
+      };
+      expect(metadata.baseVersion).toBe("5.0.0");
+      expect(metadata.betaNumber).toBe(42);
+      expect(metadata.betaVersion).toBe("5.0.0.nightly.42");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("returns 404 for unknown paths and for the wrong channel", async () => {
+    const server = await startUpdaterFixtureServer({ channel: "stable", version: "1.0.0" });
+    try {
+      const unknown = await fetch(`${server.info.origin}/does-not-exist`);
+      expect(unknown.status).toBe(404);
+      expect(await unknown.text()).toBe("not found");
+
+      const wrongChannel = await fetch(`${server.info.origin}/beta/latest/metadata.json`);
+      expect(wrongChannel.status).toBe(404);
+    } finally {
+      await server.close();
+    }
+  });
 });
