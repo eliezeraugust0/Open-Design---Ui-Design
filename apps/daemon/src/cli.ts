@@ -170,6 +170,10 @@ const MEMORY_STRING_FLAGS = new Set([
 const MEMORY_BOOLEAN_FLAGS = new Set([
   'help', 'h', 'json',
 ]);
+const AGENT_STRING_FLAGS = new Set(['daemon-url', 'model', 'reasoning']);
+const AGENT_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
+const CONFIG_STRING_FLAGS = new Set(['daemon-url', 'value', 'value-json']);
+const CONFIG_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
 // Hoisted because `runAutomation` is reachable through the top-of-file
 // SUBCOMMAND_MAP dispatch, which runs during module evaluation —
 // any `const` declared further down would still be in TDZ when
@@ -202,6 +206,7 @@ const PLUGIN_LIST_BOOLEAN_FLAGS = new Set([
 ]);
 
 const SUBCOMMAND_MAP = {
+  agent: runAgent,
   artifacts: runArtifacts,
   media: runMedia,
   mcp: runMcp,
@@ -738,6 +743,23 @@ function parseFlags(argv, opts = {}) {
     } else {
       out[key] = true;
     }
+  }
+  return out;
+}
+
+function positionalArgs(argv, stringFlags) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    const value = argv[i];
+    if (!value) continue;
+    if (value.startsWith('--')) {
+      const eq = value.indexOf('=');
+      const key = eq >= 0 ? value.slice(2, eq) : value.slice(2);
+      if (eq < 0 && stringFlags instanceof Set && stringFlags.has(key)) i++;
+      continue;
+    }
+    if (value.startsWith('-')) continue;
+    out.push(value);
   }
   return out;
 }
@@ -3666,6 +3688,90 @@ async function projectDaemonUrl(flags) {
   return cliDaemonUrl(flags);
 }
 
+async function runAgent(args) {
+  const usage = `Usage:
+  od agent test <agentId> [--model <id>] [--reasoning <effort>] [--json]
+
+Runs the same /api/test/connection probe the Settings dialog drives, against
+the named local agent. The full response (including structured diagnostics:
+phase, binaryPath, sanitized stderr excerpt, and recovery hints) is printed
+to stdout. With --json the whole envelope is emitted as one JSON object so
+external agents and pipelines can \`jq .diagnostics.recoveryHints\`.
+
+Common options:
+  --daemon-url <url>   Open Design daemon HTTP base.
+  --json               Emit raw JSON envelope.`;
+  if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
+    console.log(usage);
+    process.exit(args.length === 0 ? 2 : 0);
+  }
+  const sub = args[0];
+  if (sub !== 'test') {
+    console.error(`unknown subcommand: od agent ${sub}. Try \`od agent --help\`.`);
+    process.exit(2);
+  }
+  const rest = args.slice(1);
+  let flags;
+  try {
+    flags = parseFlags(rest, { string: AGENT_STRING_FLAGS, boolean: AGENT_BOOLEAN_FLAGS });
+  } catch (err) {
+    console.error(`od agent test: ${err.message}`);
+    console.error(usage);
+    process.exit(2);
+  }
+  const agentId = positionalArgs(rest, AGENT_STRING_FLAGS)[0];
+  if (!agentId) {
+    console.error('Usage: od agent test <agentId> [--model <id>] [--reasoning <effort>] [--json]');
+    process.exit(2);
+  }
+  const base = (await cliDaemonBaseUrl(flags));
+  const body = { mode: 'agent', agentId };
+  if (typeof flags.model === 'string' && flags.model.length > 0) body.model = flags.model;
+  if (typeof flags.reasoning === 'string' && flags.reasoning.length > 0) body.reasoning = flags.reasoning;
+  let resp;
+  try {
+    resp = await fetch(`${base}/api/test/connection`, {
+      method:  'POST',
+      headers: { 'content-type': 'application/json' },
+      body:    JSON.stringify(body),
+    });
+  } catch (err) {
+    return exitWithStructuredError({
+      code:    'daemon-not-running',
+      message: `Cannot reach daemon at ${base}: ${err?.message ?? err}`,
+    });
+  }
+  if (!resp.ok) return structuredHttpFailure(resp);
+  const data = await resp.json();
+  if (flags.json) {
+    process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+    if (data?.ok === false) process.exit(1);
+    return;
+  }
+  const okLabel = data?.ok ? 'OK' : 'FAIL';
+  const kind = data?.kind ?? 'unknown';
+  const agentName = data?.agentName ?? agentId;
+  console.log(`${okLabel}  ${agentName} (${agentId}) → ${kind}`);
+  if (typeof data?.detail === 'string' && data.detail.length > 0) {
+    console.log(`  detail: ${data.detail}`);
+  }
+  const diag = data?.diagnostics;
+  if (diag && typeof diag === 'object') {
+    console.log(`  phase: ${diag.phase}`);
+    if (diag.binaryPath) console.log(`  binaryPath: ${diag.binaryPath}`);
+    if (diag.binaryVersion) console.log(`  binaryVersion: ${diag.binaryVersion}`);
+    if (typeof diag.stderrExcerpt === 'string' && diag.stderrExcerpt.length > 0) {
+      console.log('  stderr:');
+      for (const line of diag.stderrExcerpt.split('\n')) console.log(`    ${line}`);
+    }
+    if (Array.isArray(diag.recoveryHints) && diag.recoveryHints.length > 0) {
+      console.log('  next steps:');
+      for (const hint of diag.recoveryHints) console.log(`    - ${hint}`);
+    }
+  }
+  if (!data?.ok) process.exit(1);
+}
+
 function safeReadJsonFile(p) {
   try {
     const fs = (require ? require('node:fs') : null);
@@ -3723,7 +3829,7 @@ Common options:
       return;
     }
     case 'info': {
-      const id = rest.find((a) => !a.startsWith('-'));
+      const id = positionalArgs(rest, PROJECT_STRING_FLAGS)[0];
       if (!id) {
         console.error('Usage: od project info <id>');
         process.exit(2);
@@ -3784,7 +3890,7 @@ Common options:
       return;
     }
     case 'delete': {
-      const id = rest.find((a) => !a.startsWith('-'));
+      const id = positionalArgs(rest, PROJECT_STRING_FLAGS)[0];
       if (!id) {
         console.error('Usage: od project delete <id>');
         process.exit(2);
@@ -3836,7 +3942,7 @@ Common options:
       return;
     }
     case 'info': {
-      const id = rest.find((a) => !a.startsWith('-'));
+      const id = positionalArgs(rest, PROJECT_STRING_FLAGS)[0];
       if (!id) {
         console.error('Usage: od run info <runId>');
         process.exit(2);
@@ -3848,7 +3954,7 @@ Common options:
       return;
     }
     case 'cancel': {
-      const id = rest.find((a) => !a.startsWith('-'));
+      const id = positionalArgs(rest, PROJECT_STRING_FLAGS)[0];
       if (!id) {
         console.error('Usage: od run cancel <runId>');
         process.exit(2);
@@ -3859,7 +3965,7 @@ Common options:
       return;
     }
     case 'watch': {
-      const id = rest.find((a) => !a.startsWith('-'));
+      const id = positionalArgs(rest, PROJECT_STRING_FLAGS)[0];
       if (!id) {
         console.error('Usage: od run watch <runId>');
         process.exit(2);
@@ -4412,7 +4518,7 @@ Common options:
       return;
     }
     case 'show': {
-      const id = rest.find((a) => !a.startsWith('-'));
+      const id = positionalArgs(rest, LIBRARY_STRING_FLAGS)[0];
       if (!id) {
         console.error('Usage: od atoms show <id>');
         process.exit(2);
@@ -4429,7 +4535,7 @@ Common options:
       return;
     }
     case 'info': {
-      const id = rest.find((a) => !a.startsWith('-'));
+      const id = positionalArgs(rest, LIBRARY_STRING_FLAGS)[0];
       if (!id) {
         console.error('Usage: od atoms info <id>');
         process.exit(2);
@@ -4488,7 +4594,7 @@ async function runLibraryList(name, args) {
       return;
     }
     case 'show': {
-      const id = rest.find((a) => !a.startsWith('-'));
+      const id = positionalArgs(rest, LIBRARY_STRING_FLAGS)[0];
       if (!id) {
         console.error(`Usage: od ${name} show <id>`);
         process.exit(2);
@@ -4627,9 +4733,6 @@ async function runVersion(args) {
 // without leaving the terminal. JSON values pass through unchanged;
 // scalar strings/numbers/booleans are coerced.
 // ---------------------------------------------------------------------------
-
-const CONFIG_STRING_FLAGS = new Set(['daemon-url', 'value', 'value-json']);
-const CONFIG_BOOLEAN_FLAGS = new Set(['help', 'h', 'json']);
 
 async function runDoctor(args) {
   const flags = parseFlags(args, { string: CONFIG_STRING_FLAGS, boolean: CONFIG_BOOLEAN_FLAGS });
@@ -4783,7 +4886,7 @@ Common options:
       return;
     }
     case 'get': {
-      const key = rest.find((a) => !a.startsWith('-'));
+      const key = positionalArgs(rest, CONFIG_STRING_FLAGS)[0];
       if (!key) {
         console.error('Usage: od config get <key>');
         process.exit(2);
@@ -4831,7 +4934,7 @@ Common options:
       return;
     }
     case 'unset': {
-      const key = rest.find((a) => !a.startsWith('-'));
+      const key = positionalArgs(rest, CONFIG_STRING_FLAGS)[0];
       if (!key) {
         console.error('Usage: od config unset <key>');
         process.exit(2);
@@ -5321,24 +5424,10 @@ async function runAutomation(args) {
   const writeJson = (data) =>
     process.stdout.write(JSON.stringify(data, null, 2) + '\n');
 
-  const positionalArgs = (values) => {
-    const out = [];
-    for (let i = 0; i < values.length; i++) {
-      const value = values[i];
-      if (!value) continue;
-      if (value.startsWith('--')) {
-        const eq = value.indexOf('=');
-        const key = eq >= 0 ? value.slice(2, eq) : value.slice(2);
-        if (eq < 0 && AUTOMATION_STRING_FLAGS.has(key)) i++;
-        continue;
-      }
-      out.push(value);
-    }
-    return out;
-  };
+  const automationPositionals = (values) => positionalArgs(values, AUTOMATION_STRING_FLAGS);
 
   const requireId = (label) => {
-    const id = positionalArgs(rest)[0];
+    const id = automationPositionals(rest)[0];
     if (!id) {
       console.error(`Usage: od automation ${label} <id>`);
       process.exit(2);
@@ -5355,7 +5444,7 @@ async function runAutomation(args) {
   switch (sub) {
     case 'template':
     case 'templates': {
-      const parts = positionalArgs(rest);
+      const parts = automationPositionals(rest);
       const action = parts[0] ?? 'list';
       if (action === 'list') {
         let resp;
@@ -5411,7 +5500,7 @@ async function runAutomation(args) {
     case 'ingest':
     case 'source':
     case 'sources': {
-      const parts = positionalArgs(rest);
+      const parts = automationPositionals(rest);
       const action = sub === 'ingest' ? 'ingest' : (parts[0] ?? 'list');
       if (action === 'ingest') {
         const sourceKind = flags['source-kind'] ?? (sub === 'ingest' ? parts[0] : parts[1]);
@@ -5522,7 +5611,7 @@ async function runAutomation(args) {
     }
     case 'proposal':
     case 'proposals': {
-      const parts = positionalArgs(rest);
+      const parts = automationPositionals(rest);
       const action = parts[0] ?? 'list';
       if (action === 'list') {
         const query = flags.status ? `?status=${encodeURIComponent(String(flags.status))}` : '';
@@ -5671,7 +5760,7 @@ async function runAutomation(args) {
       return;
     }
     case 'crystallize-run': {
-      const parts = positionalArgs(rest);
+      const parts = automationPositionals(rest);
       const routineId = parts[0];
       const runId = parts[1];
       if (!routineId || !runId) {

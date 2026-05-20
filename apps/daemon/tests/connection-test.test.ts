@@ -1589,6 +1589,49 @@ process.stdin.on('end', () => {
     );
   });
 
+  it('reports the PATH Codex binary as usedExecutablePath when a configured CODEX_BIN fails', async () => {
+    await withFakeCodex(
+      `console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }));\n`,
+      async () => {
+        const pathDir = (process.env.PATH ?? '').split(path.delimiter)[0]!;
+        const expectedFallbackBin = path.join(
+          pathDir,
+          process.platform === 'win32' ? 'codex.cmd' : 'codex',
+        );
+        const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-conn-test-codex-usedpath-'));
+        try {
+          const bin = path.join(dir, 'codex-bad');
+          await fsp.writeFile(
+            bin,
+            `#!/usr/bin/env node\nconsole.error('macOS blocked this Codex binary');\nprocess.exit(1);\n`,
+          );
+          await fsp.chmod(bin, 0o755);
+
+          const result = await testAgentConnection({
+            agentId: 'codex',
+            agentCliEnv: {
+              codex: {
+                CODEX_BIN: bin,
+              },
+            },
+          });
+
+          expect(result).toMatchObject({
+            ok: true,
+            kind: 'success',
+            usedExecutableSource: 'fallback_failed',
+            configuredExecutablePath: bin,
+            usedExecutablePath: expectedFallbackBin,
+          });
+          expect(result.diagnostics?.binaryPath).toBe(expectedFallbackBin);
+          expect(result.usedExecutablePath).not.toBe(bin);
+        } finally {
+          await fsp.rm(dir, { recursive: true, force: true });
+        }
+      },
+    );
+  });
+
   it('falls back to PATH Codex when a configured shim spawns ENOENT', async () => {
     await withFakeCodex(
       `console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }));\n`,
@@ -1980,6 +2023,10 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
       await withFakeCodex(
         `
 const fs = require('node:fs');
+if (process.argv.includes('--version')) {
+  process.stdout.write('codex 0.0.0-test\\n');
+  process.exit(0);
+}
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 process.on('SIGTERM', () => {
   fs.writeFileSync(${JSON.stringify(termFile)}, 'term');
@@ -2015,6 +2062,45 @@ setInterval(() => {}, 1000);
         process.kill(pid, 'SIGKILL');
         await waitForPidToExit(pid);
       } else {
+        expect(() => process.kill(pid, 0)).toThrow();
+      }
+    } finally {
+      await fsp.rm(markerDir, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it('aborts a hanging --version probe without waiting for the probe timeout', async () => {
+    const markerDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-conn-test-probe-'));
+    const pidFile = path.join(markerDir, 'pid');
+    try {
+      await withFakeCodex(
+        `
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+setInterval(() => {}, 1000);
+`,
+        async () => {
+          const controller = new AbortController();
+          const pending = testAgentConnection({
+            agentId: 'codex',
+            signal: controller.signal,
+          });
+          await waitForFile(pidFile, 15_000);
+          setTimeout(() => controller.abort(), 100);
+          const start = Date.now();
+          const result = await pending;
+          const elapsed = Date.now() - start;
+          expect(elapsed).toBeLessThan(1_500);
+          expect(result).toMatchObject({
+            ok: false,
+            kind: 'timeout',
+            diagnostics: { phase: 'version_probe' },
+          });
+        },
+      );
+      if (process.platform !== 'win32') {
+        const pid = Number(await fsp.readFile(pidFile, 'utf8'));
+        await waitForPidToExit(pid);
         expect(() => process.kill(pid, 0)).toThrow();
       }
     } finally {

@@ -48,7 +48,9 @@ import {
   validateBaseUrl,
   type AgentTestRequest,
   type BaseUrlValidationResult,
+  type ConnectionTestDiagnostics,
   type ConnectionTestKind,
+  type ConnectionTestPhase,
   type ConnectionTestProtocol,
   type ConnectionTestResponse,
   type ParsedBaseUrl,
@@ -203,6 +205,7 @@ function agentTimeoutMs(): number {
 }
 const AGENT_COMPLETION_DEBOUNCE_MS = 500;
 const AGENT_KILL_GRACE_MS = 2_000;
+const AGENT_VERSION_PROBE_TIMEOUT_MS = 2_000;
 // Truncates the assistant reply we surface in the success copy so a
 // chatty model can't dump kilobytes into the inline status node.
 const SAMPLE_MAX_CHARS = 120;
@@ -301,6 +304,192 @@ export function redactSecrets(
     redacted = redacted.replace(new RegExp(escapeRegExp(secret), 'g'), '[REDACTED]');
   }
   return redacted;
+}
+
+const AGENT_SECRET_KEY_RE = /(_API_KEY|_TOKEN|_SECRET|_PASSWORD|_PRIVATE_KEY|_SECRET_KEY|_ACCESS_KEY)$/i;
+
+// Source the exact-secrets list from the env actually handed to the child
+// (process.env + def.env + user-configured agent env), not just the user
+// slice — otherwise an OPENAI_API_KEY inherited from the daemon's own
+// process.env reaches the agent CLI but stays off the redaction list.
+export function collectAgentSecretsFromEnv(
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> | null | undefined,
+): string[] {
+  if (!env) return [];
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v !== 'string' || v.length === 0) continue;
+    if (!AGENT_SECRET_KEY_RE.test(k)) continue;
+    out.push(v);
+  }
+  return out;
+}
+
+// Diagnostics envelope helpers. Pure functions: no I/O, no
+// process.env reads, safe to exercise as plain unit tests. The agent
+// connection test attaches the result to every agent-mode response so the
+// Settings dialog and `od agent test` CLI can render an actionable error
+// without parsing the free-form `detail` string.
+
+export const STDERR_EXCERPT_MAX_CHARS = 500;
+
+// CSI (`\x1b[…<final>`) and a few private-mode sequences common in CLI
+// output (`\x1b[?25l` cursor toggles, `\x1b[?1049h` alternate screen).
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[A-Za-z]/g;
+
+// Pattern-based redaction stays here as defense in depth (Bearer / header /
+// query). Exact-secret scrubbing runs at the response boundary instead — see
+// redactConnectionTestResponse — so every text field of a connection-test
+// response is covered without each producer threading the secret list.
+export function sanitizeStderrExcerpt(
+  raw: string | null | undefined,
+): string | null {
+  if (typeof raw !== 'string') return null;
+  const stripped = raw.replace(ANSI_ESCAPE_RE, '').replace(/\r/g, '');
+  const redacted = redactSecrets(stripped).trim();
+  if (redacted.length === 0) return null;
+  if (redacted.length <= STDERR_EXCERPT_MAX_CHARS) return redacted;
+  return redacted.slice(0, STDERR_EXCERPT_MAX_CHARS);
+}
+
+interface RecoveryHintInput {
+  phase: ConnectionTestPhase;
+  kind: ConnectionTestKind;
+  agentId: string;
+}
+
+const AGENT_INSTALL_URL = 'https://github.com/nexu-io/open-design#local-agents';
+
+function claudeAuthHints(): string[] {
+  return [
+    'Run `claude /login` to refresh your Anthropic credentials, then retry.',
+    'If you keep multiple Anthropic profiles, point CLAUDE_CONFIG_DIR at the correct directory before retesting.',
+  ];
+}
+
+function codexAuthHints(): string[] {
+  return [
+    'Run `codex login` to refresh your Codex credentials, or set CODEX_API_KEY in Settings → CLI environment.',
+  ];
+}
+
+function authHintsFor(agentId: string): string[] {
+  if (agentId === 'claude') return claudeAuthHints();
+  if (agentId === 'codex') return codexAuthHints();
+  return [
+    `Re-authenticate your ${agentId} CLI (run its login subcommand or refresh its credentials) and retry the test.`,
+  ];
+}
+
+function spawnFailureHints(agentId: string): string[] {
+  const hints = [
+    `Your ${agentId} CLI may be outdated; reinstall or upgrade it from your package manager (for example, \`brew upgrade ${agentId}\` or \`npm install -g ${agentId}\`).`,
+    `Inspect the captured stderr for the exit reason, then rerun \`${agentId} --version\` from the same terminal Open Design was launched from.`,
+  ];
+  if (agentId === 'codex') {
+    hints.push('If you set a custom CODEX_BIN, verify the file exists and is executable, or clear the override in Settings.');
+  }
+  return hints;
+}
+
+export function recoveryHintsFor(args: RecoveryHintInput): string[] {
+  const { phase, kind, agentId } = args;
+  if (kind === 'success') return [];
+  let hints: string[];
+  if (phase === 'binary_resolution' || kind === 'agent_not_installed') {
+    hints = [
+      `Install the ${agentId} CLI and make sure it is on your PATH, then click Test again.`,
+      `See the local-agents setup guide: ${AGENT_INSTALL_URL}`,
+    ];
+  } else if (phase === 'auth_probe' || kind === 'agent_auth_required') {
+    hints = authHintsFor(agentId);
+  } else if (kind === 'not_found_model' || phase === 'model_listing') {
+    hints = [
+      `The requested model is not advertised by the ${agentId} CLI. Pick a different model in Settings, or upgrade the CLI to a build that exposes it.`,
+      `Run \`${agentId} --version\` and compare with the model's release notes before retrying.`,
+    ];
+  } else if (kind === 'timeout') {
+    hints = [
+      `The ${agentId} CLI did not produce output within the test budget. Cold-starting heavy adapters can take 5–10 s — try again, or set OD_CONNECTION_TEST_AGENT_TIMEOUT_MS to extend the wait.`,
+    ];
+  } else if (phase === 'version_probe' || phase === 'spawn') {
+    hints = spawnFailureHints(agentId);
+  } else {
+    hints = [
+      `The ${agentId} CLI failed during the ${phase} phase. Inspect the captured stderr below for the exact error, then retry.`,
+      `Run \`${agentId} --version\` directly from a terminal to confirm the CLI is healthy.`,
+    ];
+  }
+  return hints.slice(0, 5).map((h) => (h.length > 200 ? `${h.slice(0, 199)}…` : h));
+}
+
+interface BuildAgentDiagnosticsInput {
+  agentId: string;
+  agentName: string;
+  kind: ConnectionTestKind;
+  phase: ConnectionTestPhase;
+  binaryPath: string | null;
+  binaryVersion: string | null;
+  stderrRaw: string | null;
+}
+
+export function buildAgentDiagnostics(
+  input: BuildAgentDiagnosticsInput,
+): ConnectionTestDiagnostics {
+  return {
+    agentId: input.agentId,
+    agentName: input.agentName || input.agentId,
+    phase: input.phase,
+    binaryPath: input.binaryPath,
+    binaryVersion: input.binaryVersion,
+    stderrExcerpt: sanitizeStderrExcerpt(input.stderrRaw),
+    recoveryHints: recoveryHintsFor({
+      phase: input.phase,
+      kind: input.kind,
+      agentId: input.agentId,
+    }),
+  };
+}
+
+// Apply exact-secret redaction to every string-valued field of a connection
+// test response — detail, sample, agentName, executable-path diagnostics, and
+// the structured diagnostics envelope. Pattern-based scrubbing already runs
+// inside each producer; this boundary helper closes the gaps where a bare
+// configured secret value (e.g. an OPENAI_API_KEY echoed verbatim into stderr
+// or a CLI's stdout reply) would otherwise reach the caller unredacted.
+export function redactConnectionTestResponse(
+  result: ConnectionTestResponse,
+  agentSecrets: Array<string | undefined | null>,
+): ConnectionTestResponse {
+  const scrub = (value: string | undefined): string | undefined =>
+    typeof value === 'string' ? redactSecrets(value, agentSecrets) : value;
+  const out: ConnectionTestResponse = {
+    ...result,
+    ...(result.sample !== undefined ? { sample: scrub(result.sample)! } : {}),
+    ...(result.agentName !== undefined ? { agentName: scrub(result.agentName)! } : {}),
+    ...(result.detail !== undefined ? { detail: scrub(result.detail)! } : {}),
+    ...(result.configuredExecutablePath !== undefined
+      ? { configuredExecutablePath: scrub(result.configuredExecutablePath)! }
+      : {}),
+    ...(result.detectedExecutablePath !== undefined
+      ? { detectedExecutablePath: scrub(result.detectedExecutablePath)! }
+      : {}),
+    ...(result.usedExecutablePath !== undefined
+      ? { usedExecutablePath: scrub(result.usedExecutablePath)! }
+      : {}),
+  };
+  if (result.diagnostics) {
+    const d = result.diagnostics;
+    out.diagnostics = {
+      ...d,
+      agentName: redactSecrets(d.agentName, agentSecrets),
+      binaryPath: typeof d.binaryPath === 'string' ? redactSecrets(d.binaryPath, agentSecrets) : d.binaryPath,
+      binaryVersion: typeof d.binaryVersion === 'string' ? redactSecrets(d.binaryVersion, agentSecrets) : d.binaryVersion,
+      stderrExcerpt: typeof d.stderrExcerpt === 'string' ? redactSecrets(d.stderrExcerpt, agentSecrets) : d.stderrExcerpt,
+      recoveryHints: d.recoveryHints.map((h) => redactSecrets(h, agentSecrets)),
+    };
+  }
+  return out;
 }
 
 type ProviderConnectionInput = ProviderTestRequest & { signal?: AbortSignal };
@@ -894,7 +1083,7 @@ interface AgentSink {
   result: Promise<AgentSinkResult>;
   streamError: Promise<Error>;
   getText: () => string;
-  getStderrTail: () => string;
+  getStderrCapture: () => string;
   appendRawStdout: (chunk: string) => void;
   getRawStdoutTail: () => string;
   dispose: () => void;
@@ -902,7 +1091,7 @@ interface AgentSink {
 
 export function createAgentSink(): AgentSink {
   let buffer = '';
-  let stderrTail = '';
+  let stderrCapture = '';
   let rawStdoutTail = '';
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let resolveResult!: (value: AgentSinkResult) => void;
@@ -993,8 +1182,12 @@ export function createAgentSink(): AgentSink {
     }
     if (event === 'stderr') {
       const chunk = data.chunk;
-      if (typeof chunk === 'string') {
-        stderrTail = (stderrTail + chunk).slice(-400);
+      if (typeof chunk === 'string' && chunk.length > 0) {
+        const budget = STDERR_EXCERPT_MAX_CHARS + 100;
+        const room = budget - stderrCapture.length;
+        if (room > 0) {
+          stderrCapture += chunk.length > room ? chunk.slice(0, room) : chunk;
+        }
       }
       return;
     }
@@ -1007,7 +1200,7 @@ export function createAgentSink(): AgentSink {
     result,
     streamError,
     getText: () => buffer,
-    getStderrTail: () => stderrTail,
+    getStderrCapture: () => stderrCapture,
     appendRawStdout,
     getRawStdoutTail: () => rawStdoutTail,
     dispose: () => {
@@ -1109,8 +1302,96 @@ function delay(ms: number): Promise<void> {
   });
 }
 
+async function probeAgentBinaryVersion(
+  launchPath: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (signal?.aborted) return null;
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    let abortHandler: (() => void) | null = null;
+    const finish = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      if (abortHandler && signal) signal.removeEventListener('abort', abortHandler);
+      resolve(value);
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      const invocation = createCommandInvocation({
+        command: launchPath,
+        args: ['--version'],
+        env,
+      });
+      child = spawn(invocation.command, invocation.args, {
+        env,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        shell: false,
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+      });
+    } catch {
+      finish(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already gone — nothing to do.
+      }
+      finish(null);
+    }, timeoutMs);
+    timer.unref?.();
+    if (signal) {
+      abortHandler = () => {
+        clearTimeout(timer);
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Already gone — nothing to do.
+        }
+        finish(null);
+      };
+      signal.addEventListener('abort', abortHandler, { once: true });
+    }
+    let stdout = '';
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (stdout.length > 4_096) stdout = stdout.slice(0, 4_096);
+    });
+    child.once('error', () => {
+      clearTimeout(timer);
+      finish(null);
+    });
+    child.once('close', () => {
+      clearTimeout(timer);
+      const firstLine = stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0);
+      if (!firstLine) {
+        finish(null);
+        return;
+      }
+      finish(redactSecrets(firstLine).slice(0, 200));
+    });
+  });
+}
+
+interface AgentDiagState {
+  phase: ConnectionTestPhase;
+  binaryPath: string | null;
+  binaryVersion: string | null;
+  agentName: string;
+  stderrRaw: string | null;
+}
+
 async function testAgentConnectionInternal(
   input: AgentConnectionInput,
+  diagState?: AgentDiagState,
 ): Promise<ConnectionTestResponse> {
   const start = Date.now();
   const model =
@@ -1119,6 +1400,11 @@ async function testAgentConnectionInternal(
       : 'default';
   const def = getAgentDef(input.agentId);
   if (!def) {
+    if (diagState) {
+      diagState.phase = 'binary_resolution';
+      diagState.binaryPath = null;
+      diagState.agentName = input.agentId;
+    }
     return {
       ok: false,
       kind: 'agent_not_installed',
@@ -1134,7 +1420,15 @@ async function testAgentConnectionInternal(
   );
   const executableResolution = resolveAgentLaunch(def, configuredAgentEnv);
   const resolvedBin = executableResolution.selectedPath;
+  if (diagState) {
+    diagState.agentName = def.name;
+    diagState.binaryPath = executableResolution.launchPath ?? null;
+  }
   if (!resolvedBin || !executableResolution.launchPath) {
+    if (diagState) {
+      diagState.phase = 'binary_resolution';
+      diagState.binaryPath = null;
+    }
     return {
       ok: false,
       kind: 'agent_not_installed',
@@ -1151,12 +1445,22 @@ async function testAgentConnectionInternal(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let abortHandler: (() => void) | null = null;
   const sink = createAgentSink();
+  const recordStderr = () => {
+    if (!diagState) return;
+    const capture = sink.getStderrCapture();
+    diagState.stderrRaw = capture.length > 0 ? capture : null;
+  };
+  const recordPhase = (phase: ConnectionTestPhase) => {
+    if (diagState) diagState.phase = phase;
+  };
 
   const resultFromAgentText = (text: string): ConnectionTestResponse => {
     const latencyMs = Date.now() - start;
     const rawSample = truncateSample(text);
     const sample = redactSecrets(rawSample);
+    recordStderr();
     if (rawSample && isLikelyModelErrorText(rawSample)) {
+      recordPhase('model_listing');
       const detail = redactSecrets(smokeFailureDetail(rawSample));
       console.warn(
         `[test:agent] ${def.name} → not_found_model: ${detail}`,
@@ -1170,6 +1474,7 @@ async function testAgentConnectionInternal(
         detail,
       };
     }
+    recordPhase('stream');
     if (!isSmokeOkReply(text)) {
       console.warn(
         `[test:agent] ${def.name} → connected_unexpected_sample: ${sample}`,
@@ -1191,8 +1496,10 @@ async function testAgentConnectionInternal(
     const detail = redactSecrets(
       error instanceof Error ? error.message : String(error),
     );
+    recordStderr();
     const auth = classifyAgentAuthFailure(input.agentId, detail);
     if (auth?.status === 'missing') {
+      recordPhase('auth_probe');
       console.warn(`[test:agent] ${def.name} → auth_required: ${detail}`);
       return {
         ok: false,
@@ -1204,6 +1511,7 @@ async function testAgentConnectionInternal(
       };
     }
     if (detail && isLikelyModelErrorText(detail)) {
+      recordPhase('model_listing');
       console.warn(
         `[test:agent] ${def.name} → not_found_model: ${detail}`,
       );
@@ -1216,6 +1524,7 @@ async function testAgentConnectionInternal(
         detail,
       };
     }
+    recordPhase('stream');
     console.warn(
       `[test:agent] ${def.name} → stream_error: ${detail}`,
     );
@@ -1233,6 +1542,11 @@ async function testAgentConnectionInternal(
     kind: 'timeout' | 'aborted',
   ): ConnectionTestResponse => {
     const latencyMs = Date.now() - start;
+    recordStderr();
+    const hasStreamOutput = sink.getText().trim().length > 0;
+    if (diagState?.phase !== 'version_probe') {
+      recordPhase(hasStreamOutput ? 'stream' : 'spawn');
+    }
     console.warn(`[test:agent] ${def.name} → ${kind} in ${(latencyMs / 1000).toFixed(1)}s`);
     return {
       ok: false,
@@ -1255,6 +1569,8 @@ async function testAgentConnectionInternal(
       );
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
+      recordPhase('spawn');
+      recordStderr();
       return {
         ok: false,
         kind: 'agent_spawn_failed',
@@ -1275,8 +1591,22 @@ async function testAgentConnectionInternal(
       configuredAgentEnv,
     );
     const env = applyAgentLaunchEnv(baseEnv, executableResolution);
+    if (diagState) {
+      recordPhase('version_probe');
+      diagState.binaryVersion = await probeAgentBinaryVersion(
+        executableResolution.launchPath,
+        env,
+        AGENT_VERSION_PROBE_TIMEOUT_MS,
+        input.signal,
+      );
+    }
+    if (input.signal?.aborted) {
+      return resultFromCancellation('aborted');
+    }
     const auth = await probeAgentAuthStatus(input.agentId, executableResolution.launchPath, env);
     if (auth?.status === 'missing') {
+      recordPhase('auth_probe');
+      recordStderr();
       return {
         ok: false,
         kind: 'agent_auth_required',
@@ -1334,6 +1664,8 @@ async function testAgentConnectionInternal(
         );
         const errnoCode = (winner.error as NodeJS.ErrnoException).code;
         const isMissing = errnoCode === 'ENOENT';
+        recordPhase(isMissing ? 'binary_resolution' : 'spawn');
+        recordStderr();
         console.warn(
           `[test:agent] ${def.name} → spawn_failed: ${detail}${guidance}`,
         );
@@ -1378,13 +1710,13 @@ async function testAgentConnectionInternal(
         }
         if (exitedCleanly) return resultFromAgentText(buffered);
       }
-      const stderrTail = sink.getStderrTail().trim();
+      const stderrCapture = sink.getStderrCapture().trim();
       const rawStdoutTail = sink.getRawStdoutTail().trim();
       const acpFatal = Boolean(acpSession?.hasFatalError?.());
       const rawDetail = [
         winner.code != null ? `exit ${winner.code}` : null,
         winner.signal ? `signal ${winner.signal}` : null,
-        stderrTail ? `stderr: ${stderrTail.slice(-200)}` : null,
+        stderrCapture ? `stderr: ${stderrCapture.slice(-200)}` : null,
         rawStdoutTail || buffered
           ? `stdout: ${(rawStdoutTail || buffered).slice(-200)}`
           : null,
@@ -1393,6 +1725,8 @@ async function testAgentConnectionInternal(
         .join(' · ');
       const auth = classifyAgentAuthFailure(input.agentId, rawDetail);
       if (auth?.status === 'missing') {
+        recordPhase('auth_probe');
+        recordStderr();
         console.warn(`[test:agent] ${def.name} → auth_required: ${redactSecrets(rawDetail)}`);
         return {
           ok: false,
@@ -1407,11 +1741,13 @@ async function testAgentConnectionInternal(
         agentId: input.agentId,
         exitCode: winner.code,
         signal: winner.signal,
-        stderrTail,
+        stderrTail: stderrCapture,
         stdoutTail: rawStdoutTail || buffered,
         env,
       });
       if (claudeDiagnostic) {
+        recordPhase(buffered ? 'stream' : 'spawn');
+        recordStderr();
         console.warn(
           `[test:agent] ${def.name} → claude_diagnostic: ${claudeDiagnostic.detail}`,
         );
@@ -1435,6 +1771,8 @@ async function testAgentConnectionInternal(
         )}${executableResolution.diagnostic ? ` ${executableResolution.diagnostic}` : ''}`,
       );
       const label = buffered ? 'exit_failed' : 'no_text';
+      recordPhase(buffered ? 'stream' : 'spawn');
+      recordStderr();
       console.warn(
         `[test:agent] ${def.name} → ${label} (${detail || 'no detail'}${guidance})`,
       );
@@ -1502,6 +1840,8 @@ async function testAgentConnectionInternal(
     return resultFromChildExit(winner);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
+    recordPhase('spawn');
+    recordStderr();
     return {
       ok: false,
       kind: 'agent_spawn_failed',
@@ -1550,10 +1890,28 @@ async function testAgentConnectionInternal(
   }
 }
 
+function freshDiagState(agentId: string): AgentDiagState {
+  return {
+    phase: 'binary_resolution',
+    binaryPath: null,
+    binaryVersion: null,
+    agentName: agentId,
+    stderrRaw: null,
+  };
+}
+
+function attachDiagnostics(
+  response: ConnectionTestResponse,
+  envelope: ConnectionTestDiagnostics,
+): ConnectionTestResponse {
+  return { ...response, diagnostics: envelope };
+}
+
 export async function testAgentConnection(
   input: AgentConnectionInput,
 ): Promise<ConnectionTestResponse> {
-  const primaryResult = await testAgentConnectionInternal(input);
+  const primaryDiag = freshDiagState(input.agentId);
+  const primaryResult = await testAgentConnectionInternal(input, primaryDiag);
   const validatedPrefs = validateAgentCliEnv(input.agentCliEnv);
   const configuredCodexBin = validatedPrefs?.codex?.CODEX_BIN?.trim() || '';
   const configuredAgentEnv = agentCliEnvForAgent(validatedPrefs, input.agentId);
@@ -1569,41 +1927,78 @@ export async function testAgentConnection(
         childPathPrepend: [],
         diagnostic: null,
       };
+
+  const spawnedEnv = def
+    ? applyAgentLaunchEnv(
+        spawnEnvForAgent(
+          input.agentId,
+          { ...process.env, ...(def.env || {}) },
+          configuredAgentEnv,
+        ),
+        executableResolution,
+      )
+    : { ...process.env, ...configuredAgentEnv };
+  const agentSecrets = collectAgentSecretsFromEnv(spawnedEnv);
+
+  const buildEnvelope = (
+    finalKind: ConnectionTestKind,
+    diag: AgentDiagState,
+    overrideBinaryPath?: string | null,
+  ): ConnectionTestDiagnostics => {
+    const binaryPath = overrideBinaryPath !== undefined ? overrideBinaryPath : diag.binaryPath;
+    return buildAgentDiagnostics({
+      agentId: input.agentId,
+      agentName: diag.agentName,
+      kind: finalKind,
+      phase: diag.phase,
+      binaryPath,
+      binaryVersion: diag.binaryVersion,
+      stderrRaw: diag.stderrRaw,
+    });
+  };
+  const finalize = (
+    response: ConnectionTestResponse,
+    envelope: ConnectionTestDiagnostics,
+  ): ConnectionTestResponse =>
+    redactConnectionTestResponse(attachDiagnostics(response, envelope), agentSecrets);
+
   if (
     input.agentId === 'codex' &&
     primaryResult.ok &&
     configuredCodexBin
   ) {
     if (executableResolution.configuredOverridePath) {
-      return {
+      const usedPath =
+        executableResolution.launchPath ?? executableResolution.configuredOverridePath;
+      const envelope = buildEnvelope(primaryResult.kind, primaryDiag, usedPath);
+      return finalize({
         ...primaryResult,
         configuredExecutablePath: executableResolution.configuredOverridePath,
-        usedExecutablePath: executableResolution.launchPath ?? executableResolution.configuredOverridePath,
+        usedExecutablePath: usedPath,
         usedExecutableSource: 'configured',
         ...(executableResolution.pathResolvedPath
           ? { detectedExecutablePath: executableResolution.pathResolvedPath }
           : {}),
-        detail: redactSecrets(
-          codexConfiguredPathSuccessDetail(
-            executableResolution.configuredOverridePath,
-          ),
+        detail: codexConfiguredPathSuccessDetail(
+          executableResolution.configuredOverridePath,
         ),
-      };
+      }, envelope);
     }
     if (executableResolution.pathResolvedPath) {
-      return {
+      const usedPath =
+        executableResolution.launchPath ?? executableResolution.pathResolvedPath;
+      const envelope = buildEnvelope(primaryResult.kind, primaryDiag, usedPath);
+      return finalize({
         ...primaryResult,
         configuredExecutablePath: configuredCodexBin,
         detectedExecutablePath: executableResolution.pathResolvedPath,
-        usedExecutablePath: executableResolution.launchPath ?? executableResolution.pathResolvedPath,
+        usedExecutablePath: usedPath,
         usedExecutableSource: 'fallback_invalid',
-        detail: redactSecrets(
-          codexInvalidConfiguredPathFallbackDetail(
-            configuredCodexBin,
-            executableResolution.pathResolvedPath,
-          ),
+        detail: codexInvalidConfiguredPathFallbackDetail(
+          configuredCodexBin,
+          executableResolution.pathResolvedPath,
         ),
-      };
+      }, envelope);
     }
   }
   if (
@@ -1614,28 +2009,35 @@ export async function testAgentConnection(
     !executableResolution.pathResolvedPath ||
     executableResolution.configuredOverridePath === executableResolution.pathResolvedPath
   ) {
-    return primaryResult;
+    const envelope = buildEnvelope(primaryResult.kind, primaryDiag);
+    return finalize(primaryResult, envelope);
   }
+  const fallbackDiag = freshDiagState(input.agentId);
   const fallbackResult = await testAgentConnectionInternal(
     {
       ...input,
       agentCliEnv: stripCodexBinOverride(validatedPrefs),
     },
+    fallbackDiag,
   );
   if (!fallbackResult.ok) {
-    return primaryResult;
+    const envelope = buildEnvelope(primaryResult.kind, primaryDiag);
+    return finalize(primaryResult, envelope);
   }
-  return {
+  const usedPath =
+    fallbackDiag.binaryPath ??
+    executableResolution.launchPath ??
+    executableResolution.pathResolvedPath;
+  const envelope = buildEnvelope(fallbackResult.kind, fallbackDiag, usedPath);
+  return finalize({
     ...fallbackResult,
     configuredExecutablePath: executableResolution.configuredOverridePath,
     detectedExecutablePath: executableResolution.pathResolvedPath,
-    usedExecutablePath: executableResolution.launchPath ?? executableResolution.pathResolvedPath,
+    usedExecutablePath: usedPath,
     usedExecutableSource: 'fallback_failed',
-    detail: redactSecrets(
-      codexExecutableFallbackSuccessDetail(
-        executableResolution.configuredOverridePath,
-        executableResolution.pathResolvedPath,
-      ),
+    detail: codexExecutableFallbackSuccessDetail(
+      executableResolution.configuredOverridePath,
+      executableResolution.pathResolvedPath,
     ),
-  };
+  }, envelope);
 }
