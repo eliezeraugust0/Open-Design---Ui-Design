@@ -1,0 +1,31 @@
+{
+  "appId": "ai.open_design.desktop",
+  "productName": "Open Design",
+  "executableName": "open-design",
+  "asar": false,
+  "compression": "store",
+  "electronVersion": "41.3.0",
+  "files": [
+    "**/*",
+    "!**/node_modules/.bin",
+    "!**/node_modules/electron{,/**/*}"
+  ],
+  "extraResources": [
+    {
+      "from": "resources/open-design",
+      "to": "open-design"
+    },
+    {
+      "from": "open-design-config.json",
+      "to": "open-design-config.json"
+    }
+  ],
+  "linux": {
+    "target": ["dir"],
+    "category": "Development",
+    "synopsis": "Local-first AI design tool"
+  },
+  "directories": {
+    "output": "dist"
+  }
+}

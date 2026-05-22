@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Open Design
+GenericName=AI Design Tool
+Comment=Local-first AI design tool powered by your coding agent
+Exec=open-design %U
+Icon=ai.open_design.desktop
+Terminal=false
+Type=Application
+Categories=Development;Graphics;
+StartupWMClass=Open Design
+StartupNotify=true
+MimeType=x-scheme-handler/od;

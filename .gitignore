@@ -67,4 +67,8 @@ docs/superpowers/
 # on every deploy. Should not be committed (~70MB of PNGs).
 apps/landing-page/public/previews/
 
+flatpak/.flatpak-builder/
+flatpak/builddir/
+flatpak/repo/
+
 growth/**

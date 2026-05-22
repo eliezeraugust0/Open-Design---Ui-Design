@@ -1,0 +1,204 @@
+{
+  "app-id": "ai.open_design.desktop",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "25.08",
+  "sdk": "org.freedesktop.Sdk",
+  "base": "org.electronjs.Electron2.BaseApp",
+  "base-version": "25.08",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.node22"],
+  "command": "open-design",
+  "separate-locales": false,
+  "finish-args": [
+    "--share=ipc",
+    "--socket=fallback-x11",
+    "--socket=wayland",
+    "--device=dri",
+    "--share=network",
+    "--socket=pulseaudio",
+    "--filesystem=home",
+    "--talk-name=org.freedesktop.Notifications",
+    "--talk-name=org.kde.StatusNotifierWatcher",
+    "--env=ELECTRON_OZONE_PLATFORM_HINT=auto"
+  ],
+  "cleanup": ["/include", "/lib/pkgconfig", "*.la", "*.a"],
+  "modules": [
+    {
+      "name": "open-design",
+      "buildsystem": "simple",
+      "build-options": {
+        "append-path": "/usr/lib/sdk/node22/bin:/run/build/open-design/bin",
+        "env": {
+          "npm_config_cache": "/run/build/open-design/flatpak-node/cache",
+          "npm_config_offline": "true",
+          "XDG_CACHE_HOME": "/run/build/open-design/cache",
+          "HOME": "/run/build/open-design/home",
+          "ELECTRON_CACHE": "/run/build/open-design/home/.cache/electron",
+          "ELECTRON_SKIP_BINARY_DOWNLOAD": "1",
+          "COREPACK_ENABLE_DOWNLOAD_FALLBACK": "0"
+        }
+      },
+      "build-commands": [
+        "# Bootstrap pnpm from pre-downloaded tarball",
+        "mkdir -p /run/build/open-design/pnpm-pkg /run/build/open-design/bin",
+        "tar -xzf pnpm-10.33.2.tgz -C /run/build/open-design/pnpm-pkg --strip-components=1",
+        "printf '#!/bin/sh\\nexec node /run/build/open-design/pnpm-pkg/bin/pnpm.cjs \"$@\"\\n' > /run/build/open-design/bin/pnpm",
+        "chmod +x /run/build/open-design/bin/pnpm",
+        "pnpm --version",
+
+        "# Install monorepo dependencies (offline)",
+        "pnpm install --frozen-lockfile --config.node-linker=hoisted",
+
+        "# Build all workspace packages in dependency order",
+        "pnpm --filter @open-design/contracts build",
+        "pnpm --filter @open-design/registry-protocol build",
+        "pnpm --filter @open-design/sidecar-proto build",
+        "pnpm --filter @open-design/sidecar build",
+        "pnpm --filter @open-design/platform build",
+        "pnpm --filter @open-design/agui-adapter build",
+        "pnpm --filter @open-design/plugin-runtime build",
+        "pnpm --filter @open-design/daemon build",
+        "OD_WEB_OUTPUT_MODE=server pnpm --filter @open-design/web build",
+        "pnpm --filter @open-design/web build:sidecar",
+        "pnpm --filter @open-design/desktop build",
+        "pnpm --filter @open-design/packaged build",
+
+        "# Pack each internal package into a tarball",
+        "mkdir -p /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/contracts        pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/registry-protocol pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/sidecar-proto    pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/sidecar          pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/platform         pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/agui-adapter     pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/plugin-runtime   pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/daemon           pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/web              pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/desktop          pack --pack-destination /run/build/open-design/tarballs",
+        "pnpm --filter @open-design/packaged         pack --pack-destination /run/build/open-design/tarballs",
+
+        "# Assemble synthetic app directory",
+        "mkdir -p /run/build/open-design/assembled/app",
+        "node write-assembled-package-json.mjs /run/build/open-design/tarballs /run/build/open-design/assembled/app/package.json",
+        "printf '\"use strict\";\\nrequire(\"@open-design/packaged\");\\n' > /run/build/open-design/assembled/app/main.cjs",
+
+        "# Copy already-installed workspace node_modules into the assembled app",
+        "mkdir -p /run/build/open-design/assembled/app/node_modules/@open-design",
+        "cp -r node_modules/. /run/build/open-design/assembled/app/node_modules/",
+        "# Extract each internal @open-design/* tarball into node_modules/@open-design/<name>",
+        "for tgz in /run/build/open-design/tarballs/*.tgz; do name=$(node -e \"const f=require('path').basename('$tgz','.tgz'); console.log(f.replace(/^open-design-/, '').replace(/-\\d+\\.\\d+\\.\\d+$/, ''))\"); mkdir -p \"/run/build/open-design/assembled/app/node_modules/@open-design/$name\"; tar -xzf \"$tgz\" -C \"/run/build/open-design/assembled/app/node_modules/@open-design/$name\" --strip-components=1; done",
+
+        "# Build a Node-ABI copy of better-sqlite3 for the daemon sidecar (before electron-builder strips sources)",
+        "cd /run/build/open-design/assembled/app/node_modules/better-sqlite3 && HOME=/run/build/open-design/home /usr/lib/sdk/node22/bin/node /run/build/open-design/node_modules/node-gyp/bin/node-gyp.js rebuild --release --nodedir=/usr/lib/sdk/node22",
+        "cp /run/build/open-design/assembled/app/node_modules/better-sqlite3/build/Release/better_sqlite3.node /run/build/open-design/better_sqlite3_node_abi.node",
+
+        "# Set up Electron headers for native module rebuild (better-sqlite3)",
+        "mkdir -p /run/build/open-design/home/.electron-gyp/41.3.0",
+        "tar -xzf electron-v41.3.0-headers.tar.gz -C /run/build/open-design/home/.electron-gyp/41.3.0 --strip-components=1",
+        "echo '11' > /run/build/open-design/home/.electron-gyp/41.3.0/installVersion",
+        "# Rebuild better-sqlite3 against Electron using pre-populated headers cache (no network)",
+        "node /run/build/open-design/node_modules/@electron/rebuild/lib/cli.js --version 41.3.0 --module-dir /run/build/open-design/assembled/app --only better-sqlite3 --build-from-source",
+
+        "# Write baked runtime config",
+        "node -e \"require('fs').writeFileSync('/run/build/open-design/assembled/app/open-design-config.json', JSON.stringify({appVersion:'0.7.0',namespace:'default',nodeCommandRelative:'open-design/bin/node'}))\"",
+
+        "# Copy bundled resources into the app's extraResources area",
+        "mkdir -p /run/build/open-design/assembled/app/resources/open-design",
+        "cp -r skills        /run/build/open-design/assembled/app/resources/open-design/skills",
+        "cp -r design-systems /run/build/open-design/assembled/app/resources/open-design/design-systems",
+        "cp -r design-templates /run/build/open-design/assembled/app/resources/open-design/design-templates || true",
+        "cp -r craft         /run/build/open-design/assembled/app/resources/open-design/craft || true",
+
+        "# Copy node binary for headless mode",
+        "mkdir -p /run/build/open-design/assembled/app/resources/open-design/bin",
+        "cp $(which node) /run/build/open-design/assembled/app/resources/open-design/bin/node",
+
+        "# Pre-populate electron-builder's Electron binary cache (no network)",
+        "mkdir -p /run/build/open-design/home/.cache/electron",
+        "cp electron-v41.3.0-linux-x64.zip /run/build/open-design/home/.cache/electron/electron-v41.3.0-linux-x64.zip",
+
+        "# Run electron-builder to produce unpacked app directory",
+        "cp electron-builder-config.json /run/build/open-design/assembled/app/electron-builder-config.json",
+        "cd /run/build/open-design/assembled/app && node /run/build/open-design/assembled/app/node_modules/.bin/electron-builder --linux dir --config /run/build/open-design/assembled/app/electron-builder-config.json --projectDir /run/build/open-design/assembled/app",
+
+        "# Install unpacked app to /app",
+        "mkdir -p /app/open-design",
+        "cp -rT /run/build/open-design/assembled/app/dist/linux-unpacked /app/open-design",
+
+        "# Replace Electron-ABI better-sqlite3 with Node-ABI version for the daemon",
+        "cp /run/build/open-design/better_sqlite3_node_abi.node /app/open-design/resources/app/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+
+        "# Fix Express 5 route compatibility (wildcard syntax changed from /* to /*path)",
+        "for f in /app/open-design/resources/app/node_modules/@open-design/daemon/dist/*.js; do sed -i 's|/\\*\\x27|/*path\\x27|g; s|/\\*\"|/*path\"|g' \"$f\"; done",
+        "sed -i 's|params\\[0\\]|params.path|g' /app/open-design/resources/app/node_modules/@open-design/daemon/dist/server.js",
+
+        "# Install zypak launcher script",
+        "mkdir -p /app/bin",
+        "ln -s /app/open-design/resources/open-design/bin/node /app/bin/node",
+        "printf '#!/bin/sh\\nexport TMPDIR=\"${XDG_RUNTIME_DIR}/app/${FLATPAK_ID}\"\\nexec zypak-wrapper.sh /app/open-design/open-design \"$@\"\\n' > /app/bin/open-design",
+        "chmod +x /app/bin/open-design",
+
+        "# Install icon",
+        "install -Dm644 icon-512.png /app/share/icons/hicolor/512x512/apps/ai.open_design.desktop.png",
+
+        "# Install desktop file and MetaInfo",
+        "install -Dm644 ai.open_design.desktop.desktop /app/share/applications/ai.open_design.desktop.desktop",
+        "install -Dm644 ai.open_design.desktop.metainfo.xml /app/share/metainfo/ai.open_design.desktop.metainfo.xml",
+
+        "# Install license",
+        "install -Dm644 LICENSE /app/share/licenses/ai.open_design.desktop/LICENSE"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/nexu-io/open-design.git",
+          "tag": "open-design-v0.7.0",
+          "commit": "11b4750677177c6e7918abd9463224da6331cede"
+        },
+        {
+          "type": "file",
+          "url": "https://registry.npmjs.org/pnpm/-/pnpm-10.33.2.tgz",
+          "sha256": "7a7bcf13d7f6ceb3946c03978373d99be9fde1cafc3000bdfed4c4f791167610",
+          "dest-filename": "pnpm-10.33.2.tgz"
+        },
+        {
+          "type": "file",
+          "url": "https://artifacts.electronjs.org/headers/dist/v41.3.0/node-v41.3.0-headers.tar.gz",
+          "sha256": "ab4b7d88d0ca62bfa3d8f833ba99af996ce0a5b61d52bf700057c7c637bf8a93",
+          "dest-filename": "electron-v41.3.0-headers.tar.gz"
+        },
+        {
+          "type": "file",
+          "url": "https://github.com/electron/electron/releases/download/v41.3.0/electron-v41.3.0-linux-x64.zip",
+          "sha256": "b20e03cf174f8e56e235127d784dff8161ef4bb9c6bbc3d9383130225eb1e2a2",
+          "dest-filename": "electron-v41.3.0-linux-x64.zip"
+        },
+        {
+          "type": "inline",
+          "dest-filename": "electron-builder-config.json",
+          "contents": "{\"appId\":\"ai.open_design.desktop\",\"productName\":\"Open Design\",\"executableName\":\"open-design\",\"asar\":false,\"compression\":\"store\",\"electronVersion\":\"41.3.0\",\"files\":[\"**/*\",\"!**/node_modules/.bin\",\"!**/node_modules/electron{,/**/*}\"],\"extraResources\":[{\"from\":\"resources/open-design\",\"to\":\"open-design\"},{\"from\":\"open-design-config.json\",\"to\":\"open-design-config.json\"}],\"linux\":{\"target\":[\"dir\"],\"category\":\"Development\",\"synopsis\":\"Local-first AI design tool\"},\"directories\":{\"output\":\"dist\"}}"
+        },
+        {
+          "type": "inline",
+          "dest-filename": "ai.open_design.desktop.desktop",
+          "contents": "[Desktop Entry]\nName=Open Design\nGenericName=AI Design Tool\nComment=Local-first AI design tool powered by your coding agent\nExec=open-design %U\nIcon=ai.open_design.desktop\nTerminal=false\nType=Application\nCategories=Development;Graphics;\nStartupWMClass=Open Design\nStartupNotify=true\nMimeType=x-scheme-handler/od;\n"
+        },
+        {
+          "type": "inline",
+          "dest-filename": "ai.open_design.desktop.metainfo.xml",
+          "contents": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<component type=\"desktop-application\">\n  <id>ai.open_design.desktop</id>\n  <metadata_license>CC0-1.0</metadata_license>\n  <project_license>Apache-2.0</project_license>\n  <name>Open Design</name>\n  <summary>Local-first AI design tool powered by your coding agent</summary>\n  <developer id=\"io.github.nexu-io\"><name>Open Design Contributors</name></developer>\n  <description>\n    <p>Open Design is the open-source, local-first alternative to AI-powered design tools. It auto-detects installed coding agent CLIs on your PATH and uses them as the design engine.</p>\n    <ul>\n      <li>31 composable Skills: prototype, deck, marketing, mobile, dashboard, and more</li>\n      <li>72+ brand-grade Design Systems: Linear, Stripe, Vercel, Apple, Notion, Figma, and more</li>\n      <li>Streams design artifacts into a sandboxed preview with real-time progress</li>\n      <li>Export to HTML, PDF, PPTX, ZIP, or Markdown</li>\n      <li>Local SQLite storage — all your projects and conversations stay on your machine</li>\n    </ul>\n  </description>\n  <launchable type=\"desktop-id\">ai.open_design.desktop.desktop</launchable>\n  <content_rating type=\"oars-1.1\" />\n  <url type=\"homepage\">https://open-design.ai/</url>\n  <url type=\"bugtracker\">https://github.com/nexu-io/open-design/issues</url>\n  <url type=\"vcs-browser\">https://github.com/nexu-io/open-design</url>\n  <releases>\n    <release version=\"0.7.0\" date=\"2025-05-19\"><description><p>Initial Flatpak release.</p></description></release>\n  </releases>\n  <requires>\n    <control>keyboard</control>\n    <control>pointing</control>\n    <display_length compare=\"ge\">768</display_length>\n  </requires>\n</component>\n"
+        },
+        {
+          "type": "inline",
+          "dest-filename": "write-assembled-package-json.mjs",
+          "contents": "import fs from 'fs';\nimport path from 'path';\nconst [,, tarballsDir, outputPath] = process.argv;\nconst files = fs.readdirSync(tarballsDir).filter(f => f.endsWith('.tgz'));\nconst dependencies = {};\nfor (const file of files) {\n  const match = file.match(/^open-design-(.+?)-\\d+\\.\\d+\\.\\d+(?:-.+)?\\.tgz$/);\n  if (!match) { console.warn('Skipping:', file); continue; }\n  dependencies[`@open-design/${match[1]}`] = `file:${path.resolve(tarballsDir, file)}`;\n}\nconst pkg = { name: 'open-design-packaged', version: '0.7.0', private: true, main: 'main.cjs', dependencies };\nfs.mkdirSync(path.dirname(outputPath), { recursive: true });\nfs.writeFileSync(outputPath, JSON.stringify(pkg, null, 2) + '\\n');\nconsole.log(`Wrote ${outputPath} with ${Object.keys(dependencies).length} deps.`);\n"
+        },
+        "generated-sources.json",
+        {
+          "type": "file",
+          "path": "icon-512.png",
+          "dest-filename": "icon-512.png"
+        }
+      ]
+    }
+  ]
+}
