@@ -74,6 +74,7 @@ vi.mock('../../src/providers/provider-models', () => ({
 
 import { SettingsDialog } from '../../src/components/SettingsDialog';
 import type { AgentRefreshOptions, SettingsSection } from '../../src/components/SettingsDialog';
+import { codexPreviewOffsetForViewport } from '../../src/components/pet/PetSettings';
 import { I18nProvider } from '../../src/i18n';
 import { LOCALES } from '../../src/i18n/types';
 import type { AgentInfo, AppConfig, AppVersionInfo } from '../../src/types';
@@ -2270,6 +2271,101 @@ describe('SettingsDialog pets interactions', () => {
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
     expect(screen.getByText('Jade')).toBeTruthy();
     expect(screen.getByText('Voidling')).toBeTruthy();
+  });
+
+  it('clamps Codex pet preview offsets to the viewport', () => {
+    const viewportWidth = 320;
+    const previewWidth = 160;
+
+    expect(
+      codexPreviewOffsetForViewport({ left: 0, width: 56 }, viewportWidth, previewWidth),
+    ).toBe(64);
+    expect(
+      codexPreviewOffsetForViewport({ left: 270, width: 56 }, viewportWidth, previewWidth),
+    ).toBe(-70);
+    expect(
+      codexPreviewOffsetForViewport({ left: 100, width: 56 }, viewportWidth, previewWidth),
+    ).toBe(0);
+  });
+
+  it('keeps Codex pet hover previews inside viewport edges', async () => {
+    fetchCodexPetsMock.mockResolvedValue({
+      pets: sampleBundledPets,
+      rootDir: '/Users/test/.codex/pets',
+    });
+
+    renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      { initialSection: 'pet' },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Dario')).toBeTruthy();
+    });
+
+    const card = screen.getByText('Dario').closest('.pet-codex-card') as HTMLElement;
+    const thumb = card.querySelector('.pet-codex-thumb') as HTMLElement;
+    const preview = thumb.querySelector('.pet-codex-thumb-preview') as HTMLElement;
+    const rectSpy = vi.spyOn(thumb, 'getBoundingClientRect');
+    const previewRectSpy = vi.spyOn(preview, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 96,
+      height: 104,
+      right: 96,
+      bottom: 104,
+      toJSON: () => ({}),
+    });
+    const originalInnerWidth = window.innerWidth;
+
+    expect(preview).toBeTruthy();
+    thumb.style.setProperty('--pet-codex-preview-width', '160px');
+    Object.defineProperty(preview, 'offsetWidth', {
+      configurable: true,
+      value: 160,
+    });
+
+    const mockThumbRect = (left: number) =>
+      rectSpy.mockReturnValue({
+        x: left,
+        y: 0,
+        left,
+        top: 0,
+        width: 56,
+        height: 56,
+        right: left + 56,
+        bottom: 56,
+        toJSON: () => ({}),
+      });
+
+    try {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: 320,
+      });
+
+      mockThumbRect(0);
+      fireEvent.mouseEnter(card);
+      expect(thumb.style.getPropertyValue('--pet-codex-preview-offset')).toBe('64px');
+
+      mockThumbRect(270);
+      fireEvent.mouseEnter(card);
+      expect(thumb.style.getPropertyValue('--pet-codex-preview-offset')).toBe('-70px');
+
+      mockThumbRect(100);
+      fireEvent.mouseEnter(card);
+      expect(thumb.style.getPropertyValue('--pet-codex-preview-offset')).toBe('0px');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: originalInnerWidth,
+      });
+      rectSpy.mockRestore();
+      previewRectSpy.mockRestore();
+      Reflect.deleteProperty(preview, 'offsetWidth');
+    }
   });
 
   it('supports editing and persisting a custom pet', async () => {
