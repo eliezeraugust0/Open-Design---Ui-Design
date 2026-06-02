@@ -205,6 +205,75 @@ test('attachAcpSession keeps legacy session/set_model when no model config optio
   assert.equal(requests.some((entry) => entry.method === 'session/set_config_option'), false);
 });
 
+test('attachAcpSession restores an existing ACP session before prompting', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  const sessionIds: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    onSessionId: (sessionId) => sessionIds.push(sessionId),
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 2, { sessionId: 'session-previous' });
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[1]?.params, {
+    cwd: path.resolve('/tmp/od-project'),
+    mcpServers: [],
+    sessionId: 'session-previous',
+  });
+  assert.deepEqual(sessionIds, ['session-previous']);
+});
+
+test('attachAcpSession falls back to a new ACP session when restore is unsupported', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  const sessionIds: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    onSessionId: (sessionId) => sessionIds.push(sessionId),
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpError(child, 2, { code: -32601, message: 'method not found' });
+  writeAcpError(child, 3, { code: -32601, message: 'method not found' });
+  writeAcpResult(child, 4, { sessionId: 'session-next' });
+  writeAcpResult(child, 5, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/resume',
+    'session/new',
+    'session/prompt',
+  ]);
+  assert.deepEqual(sessionIds, ['session-next']);
+});
+
 test('attachAcpSession includes image attachments as ACP resource links', () => {
   const child = new FakeAcpChild();
   const writes: string[] = [];

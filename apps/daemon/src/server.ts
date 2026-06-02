@@ -210,6 +210,10 @@ import {
 } from './plugins/marketplaces.js';
 import { composeMemoryBody, extractFromMessage } from './memory.js';
 import { attachAcpSession } from './acp.js';
+import {
+  getAcpConversationSession,
+  setAcpConversationSession,
+} from './acp-session-store.js';
 import { attachPiRpcSession } from './pi-rpc.js';
 import { stageAmrImagePaths } from './amr-image-staging.js';
 import { ingestRoutineConnectorEvolution } from './automation-routine-evolution.js';
@@ -9585,6 +9589,12 @@ export async function startServer({
       });
     } else if (def.streamFormat === 'acp-json-rpc') {
       const acpStageTimeoutMs = resolveAcpStageTimeoutMs();
+      const acpSessionKey =
+        typeof projectId === 'string' && projectId &&
+        typeof conversationId === 'string' && conversationId &&
+        typeof agentId === 'string' && agentId
+          ? { projectId, conversationId, agentId }
+          : null;
       acpSession = attachAcpSession({
         child,
         prompt: composed,
@@ -9593,6 +9603,12 @@ export async function startServer({
         imagePaths: def.supportsImagePaths ? amrStagedImages : [],
         mcpServers,
         envFormat: def.acpMcpEnvFormat ?? 'array',
+        resumeSessionId: acpSessionKey
+          ? getAcpConversationSession(RUNTIME_DATA_DIR, acpSessionKey)
+          : null,
+        onSessionId: acpSessionKey
+          ? (sessionId) => setAcpConversationSession(RUNTIME_DATA_DIR, acpSessionKey, sessionId)
+          : undefined,
         ...(def.id === 'amr' ? { modelUnavailableErrorCode: 'AMR_MODEL_UNAVAILABLE' } : {}),
         send: (event, data) => {
           if (event === 'agent') {

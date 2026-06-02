@@ -84,6 +84,8 @@ interface AttachAcpSessionOptions {
   mcpServers?: AcpMcpServerInput[];
   // Passed through to buildAcpSessionNewParams — see AcpSessionOptions.
   envFormat?: 'array' | 'map';
+  resumeSessionId?: string | null;
+  onSessionId?: (sessionId: string) => void;
   send: (event: string, payload: unknown) => void;
   clientName?: string;
   clientVersion?: string;
@@ -816,6 +818,8 @@ export function attachAcpSession({
   imagePaths = [],
   mcpServers,
   envFormat = 'array',
+  resumeSessionId,
+  onSessionId,
   send,
   clientName = 'open-design',
   clientVersion = 'runtime-adapter',
@@ -833,6 +837,11 @@ export function attachAcpSession({
   let nextId = 2;
   let promptRequestId: JsonRpcId | null = null;
   let setModelRequestId: JsonRpcId | null = null;
+  let sessionStartRequestId: JsonRpcId | null = null;
+  let sessionStartMethod: 'session/load' | 'session/resume' | 'session/new' | null = null;
+  const restoreMethods: Array<'session/load' | 'session/resume'> = resumeSessionId
+    ? ['session/load', 'session/resume']
+    : [];
   let sessionId: string | null = null;
   let activeModel: string | null = null;
   let modelConfigId: string | null = null;
@@ -1016,6 +1025,76 @@ export function attachAcpSession({
     sendPrompt();
   };
 
+  const buildSessionRestoreParams = (id: string) => ({
+    ...buildAcpSessionNewParams(
+      effectiveCwd,
+      mcpServers ? { mcpServers, envFormat } : { envFormat },
+    ),
+    sessionId: id,
+  });
+
+  const sendSessionStart = (method: 'session/load' | 'session/resume' | 'session/new') => {
+    sessionStartMethod = method;
+    sessionStartRequestId = nextId;
+    expectedId = nextId;
+    const params =
+      method === 'session/new'
+        ? buildAcpSessionNewParams(
+            effectiveCwd,
+            mcpServers ? { mcpServers, envFormat } : { envFormat },
+          )
+        : buildSessionRestoreParams(resumeSessionId || '');
+    writeRpc(nextId, method, params, method);
+    nextId += 1;
+  };
+
+  const sendNextSessionStart = () => {
+    const restoreMethod = restoreMethods.shift();
+    sendSessionStart(restoreMethod ?? 'session/new');
+  };
+
+  const retrySessionStartAfterRestoreFailure = () => {
+    if (sessionStartMethod !== 'session/load' && sessionStartMethod !== 'session/resume') {
+      return false;
+    }
+    sendNextSessionStart();
+    return true;
+  };
+
+  const handleSessionStartResult = (result: JsonObject, rawLine: string) => {
+    sessionId = typeof result.sessionId === 'string' ? result.sessionId : null;
+    const modelConfig = findModelConfigOption(result.configOptions);
+    modelConfigId = modelConfig?.configId ?? null;
+    activeModel = currentModelFromSessionResult(result);
+    if (sessionId) {
+      onSessionId?.(sessionId);
+    }
+    if (sessionId && activeModel) {
+      send('agent', { type: 'status', label: 'model', model: activeModel });
+    }
+    if (sessionId && model && model !== 'default') {
+      setModelRequestId = nextId;
+      expectedId = nextId;
+      const setModelMethod = modelConfigId ? 'session/set_config_option' : 'session/set_model';
+      const setModelParams = modelConfigId
+        ? { sessionId, configId: modelConfigId, value: model }
+        : { sessionId, modelId: model };
+      writeRpc(
+        nextId,
+        setModelMethod,
+        setModelParams,
+        setModelMethod,
+      );
+      nextId += 1;
+      return;
+    }
+    if (!sessionId) {
+      fail(`invalid ${sessionStartMethod ?? 'session/new'} response: ${rawLine}`);
+      return;
+    }
+    sendPrompt();
+  };
+
   const parser = createJsonLineStream((raw, rawLine) => {
     if (aborted || finished) return;
     resetStageTimer('response');
@@ -1039,6 +1118,9 @@ export function attachAcpSession({
         promptRequestId === null
       ) {
         recoverFromModelSelectionError();
+        return;
+      }
+      if (obj.id === sessionStartRequestId && retrySessionStartAfterRestoreFailure()) {
         return;
       }
       if (error?.code === -32603 && obj.id !== expectedId) {
@@ -1229,48 +1311,11 @@ export function attachAcpSession({
       return;
     }
     if (expectedId === 1) {
-      expectedId = nextId;
-      writeRpc(
-        nextId,
-        'session/new',
-        buildAcpSessionNewParams(
-          effectiveCwd,
-          mcpServers ? { mcpServers, envFormat } : { envFormat },
-        ),
-        'session/new',
-      );
-      nextId += 1;
+      sendNextSessionStart();
       return;
     }
-    if (expectedId === 2) {
-      sessionId = typeof result.sessionId === 'string' ? result.sessionId : null;
-      const modelConfig = findModelConfigOption(result.configOptions);
-      modelConfigId = modelConfig?.configId ?? null;
-      activeModel = currentModelFromSessionResult(result);
-      if (sessionId && activeModel) {
-        send('agent', { type: 'status', label: 'model', model: activeModel });
-      }
-      if (sessionId && model && model !== 'default') {
-        setModelRequestId = nextId;
-        expectedId = nextId;
-        const setModelMethod = modelConfigId ? 'session/set_config_option' : 'session/set_model';
-        const setModelParams = modelConfigId
-          ? { sessionId, configId: modelConfigId, value: model }
-          : { sessionId, modelId: model };
-        writeRpc(
-          nextId,
-          setModelMethod,
-          setModelParams,
-          setModelMethod,
-        );
-        nextId += 1;
-        return;
-      }
-      if (!sessionId) {
-        fail(`invalid session/new response: ${rawLine}`);
-        return;
-      }
-      sendPrompt();
+    if (obj.id === sessionStartRequestId) {
+      handleSessionStartResult(result, rawLine);
       return;
     }
     if (promptRequestId !== null && obj.id === promptRequestId) {
