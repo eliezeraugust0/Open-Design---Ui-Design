@@ -4,6 +4,7 @@ import {
   FORM_ANSWERED_GENERIC_OVERRIDE,
   composeChatUserRequestForAgent,
   createFinalizedMessageTelemetryReporter,
+  shouldSkipTranscriptForAgent,
   shouldReportRunCompletedFromMessage,
   shouldReportRunCompletionTelemetryFallbackStatus,
   telemetryPromptFromRunRequest,
@@ -65,6 +66,27 @@ describe('Langfuse message finalization gate', () => {
     expect(telemetryPromptFromRunRequest('legacy prompt', undefined)).toBe(
       'legacy prompt',
     );
+  });
+
+  it('drops the transcript when an ACP agent resumes a stored upstream session', () => {
+    const shouldSkip = shouldSkipTranscriptForAgent(
+      { streamFormat: 'acp-json-rpc' },
+      'session-previous',
+    );
+    const prompt = composeChatUserRequestForAgent(
+      '## user\nfirst turn\n\n## assistant\nstored upstream context',
+      'latest ACP follow-up',
+      { skipTranscript: shouldSkip },
+    );
+
+    expect(shouldSkip).toBe(true);
+    expect(prompt).toBe('latest ACP follow-up');
+  });
+
+  it('keeps the transcript for ACP agents without a stored upstream session', () => {
+    expect(
+      shouldSkipTranscriptForAgent({ streamFormat: 'acp-json-rpc' }, null),
+    ).toBe(false);
   });
 
   it('promotes discovery form answers above the transcript with a build-now instruction', () => {

@@ -2832,6 +2832,17 @@ export function composeChatUserRequestForAgent(
   ].join('\n\n');
 }
 
+export function shouldSkipTranscriptForAgent(def, acpResumeSessionId) {
+  return (
+    def?.resumesSessionViaCli === true ||
+    (
+      def?.streamFormat === 'acp-json-rpc' &&
+      typeof acpResumeSessionId === 'string' &&
+      acpResumeSessionId.trim().length > 0
+    )
+  );
+}
+
 export function createFinalizedMessageTelemetryReporter({
   design,
   db,
@@ -7609,6 +7620,16 @@ export async function startServer({
     // keep working memory across turns. Decide once per run; reuse for the
     // prompt-composition skipTranscript choice, the buildArgs flags, and the
     // create-turn persistence below.
+    const acpConversationSessionKey =
+      typeof projectId === 'string' && projectId &&
+      typeof conversationId === 'string' && conversationId &&
+      typeof agentId === 'string' && agentId
+        ? { projectId, conversationId, agentId }
+        : null;
+    const acpResumeSessionId =
+      def.streamFormat === 'acp-json-rpc' && acpConversationSessionKey
+        ? getAcpConversationSession(RUNTIME_DATA_DIR, acpConversationSessionKey)
+        : null;
     const agentSupportsSessionResume =
       def.resumesSessionViaCli === true || def.streamFormat === 'pi-rpc';
     const agentResumeCtx =
@@ -7618,6 +7639,13 @@ export async function startServer({
             agentId: def.id,
           })
         : { resumeSessionId: null as string | null, newSessionId: undefined as string | undefined, isResuming: false, storedStablePromptHash: null as string | null };
+    const skipTranscriptForResume =
+      agentResumeCtx.isResuming ||
+      (
+        def.streamFormat === 'acp-json-rpc' &&
+        typeof acpResumeSessionId === 'string' &&
+        acpResumeSessionId.trim().length > 0
+      );
     const userRequestPrompt = composeChatUserRequestForAgent(
       message,
       currentPrompt,
@@ -7625,7 +7653,7 @@ export async function startServer({
       // existing session. A create turn still sends the full transcript so
       // a brand-new session (incl. first turn after another agent)
       // is seeded with prior context.
-      { skipTranscript: agentResumeCtx.isResuming },
+      { skipTranscript: skipTranscriptForResume },
     );
     // The stable instruction slice (daemon prompt + tool contract + system
     // prompt = design system / skills / memory) is identical across turns of
@@ -9589,12 +9617,6 @@ export async function startServer({
       });
     } else if (def.streamFormat === 'acp-json-rpc') {
       const acpStageTimeoutMs = resolveAcpStageTimeoutMs();
-      const acpSessionKey =
-        typeof projectId === 'string' && projectId &&
-        typeof conversationId === 'string' && conversationId &&
-        typeof agentId === 'string' && agentId
-          ? { projectId, conversationId, agentId }
-          : null;
       acpSession = attachAcpSession({
         child,
         prompt: composed,
@@ -9603,11 +9625,9 @@ export async function startServer({
         imagePaths: def.supportsImagePaths ? amrStagedImages : [],
         mcpServers,
         envFormat: def.acpMcpEnvFormat ?? 'array',
-        resumeSessionId: acpSessionKey
-          ? getAcpConversationSession(RUNTIME_DATA_DIR, acpSessionKey)
-          : null,
-        onSessionId: acpSessionKey
-          ? (sessionId) => setAcpConversationSession(RUNTIME_DATA_DIR, acpSessionKey, sessionId)
+        resumeSessionId: acpResumeSessionId,
+        onSessionId: acpConversationSessionKey
+          ? (sessionId) => setAcpConversationSession(RUNTIME_DATA_DIR, acpConversationSessionKey, sessionId)
           : undefined,
         ...(def.id === 'amr' ? { modelUnavailableErrorCode: 'AMR_MODEL_UNAVAILABLE' } : {}),
         send: (event, data) => {

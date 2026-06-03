@@ -223,7 +223,7 @@ test('attachAcpSession restores an existing ACP session before prompting', () =>
   });
 
   writeAcpResult(child, 1, {});
-  writeAcpResult(child, 2, { sessionId: 'session-previous' });
+  writeAcpResult(child, 2, {});
   writeAcpResult(child, 3, {});
 
   const requests = parseRpcWrites(writes);

@@ -1062,7 +1062,16 @@ export function attachAcpSession({
   };
 
   const handleSessionStartResult = (result: JsonObject, rawLine: string) => {
-    sessionId = typeof result.sessionId === 'string' ? result.sessionId : null;
+    const restoredSession =
+      (
+        sessionStartMethod === 'session/load' ||
+        sessionStartMethod === 'session/resume'
+      ) && typeof resumeSessionId === 'string'
+        ? resumeSessionId
+        : null;
+    sessionId = typeof result.sessionId === 'string'
+      ? result.sessionId
+      : restoredSession;
     const modelConfig = findModelConfigOption(result.configOptions);
     modelConfigId = modelConfig?.configId ?? null;
     activeModel = currentModelFromSessionResult(result);
