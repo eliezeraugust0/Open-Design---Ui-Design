@@ -2815,7 +2815,9 @@ export function composeChatUserRequestForAgent(
   // session memory provides the rest. See
   // `RuntimeAgentDef.resumesSessionViaCli`.
   const skip = options.skipTranscript === true;
-  const bodySource = skip ? currentPrompt : message;
+  const bodySource = skip && typeof currentPrompt === 'string' && currentPrompt.trim()
+    ? currentPrompt
+    : message;
   const body =
     typeof bodySource === 'string' && bodySource.trim()
       ? bodySource

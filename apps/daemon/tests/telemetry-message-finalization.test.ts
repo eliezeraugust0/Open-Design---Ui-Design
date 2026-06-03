@@ -253,6 +253,16 @@ describe('Langfuse message finalization gate', () => {
     expect(kept).toBe(transcript);
   });
 
+  it('uses the message fallback when skipTranscript is true but currentPrompt is absent', () => {
+    const message = 'direct CLI/API follow-up';
+
+    const prompt = composeChatUserRequestForAgent(message, undefined, {
+      skipTranscript: true,
+    });
+
+    expect(prompt).toBe(message);
+  });
+
   it('invokes Langfuse reporting once when the final message write is marked', () => {
     const run = {
       id: 'run-1',

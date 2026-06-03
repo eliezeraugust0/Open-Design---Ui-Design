@@ -476,16 +476,53 @@ test('attachAcpSession reapplies selected model after id-less restore', () => {
   writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
   writeAcpResult(child, 2, {});
   writeAcpResult(child, 3, {});
-  writeAcpResult(child, 4, {});
 
   const requests = parseRpcWrites(writes);
   assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
     'initialize',
     'session/load',
-    'session/set_model',
+    'session/set_config_option',
     'session/prompt',
   ]);
   assert.deepEqual(requests[2]?.params, {
+    sessionId: 'session-previous',
+    configId: 'model',
+    value: 'selected-model',
+  });
+});
+
+test('attachAcpSession falls back to legacy model selection after restored config options fail', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: 'selected-model',
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
+  writeAcpResult(child, 2, {});
+  writeAcpError(child, 3, 'unknown config option', -32602);
+  writeAcpError(child, 4, 'unknown config option', -32602);
+  writeAcpResult(child, 5, {});
+  writeAcpResult(child, 6, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/set_config_option',
+    'session/set_config_option',
+    'session/set_model',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[4]?.params, {
     sessionId: 'session-previous',
     modelId: 'selected-model',
   });
