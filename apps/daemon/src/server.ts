@@ -7639,7 +7639,7 @@ export async function startServer({
             agentId: def.id,
           })
         : { resumeSessionId: null as string | null, newSessionId: undefined as string | undefined, isResuming: false, storedStablePromptHash: null as string | null };
-    const skipTranscriptForResume =
+    const shouldSkipTranscript =
       agentResumeCtx.isResuming ||
       (
         def.streamFormat === 'acp-json-rpc' &&
@@ -7653,8 +7653,11 @@ export async function startServer({
       // existing session. A create turn still sends the full transcript so
       // a brand-new session (incl. first turn after another agent)
       // is seeded with prior context.
-      { skipTranscript: skipTranscriptForResume },
+      { skipTranscript: shouldSkipTranscript },
     );
+    const fullTranscriptUserRequestPrompt = shouldSkipTranscript
+      ? composeChatUserRequestForAgent(message, currentPrompt)
+      : userRequestPrompt;
     // The stable instruction slice (daemon prompt + tool contract + system
     // prompt = design system / skills / memory) is identical across turns of
     // a conversation in the common case. A resumed Claude session already
@@ -7729,7 +7732,7 @@ export async function startServer({
       safeImages,
       amrStagedImages,
     );
-    const composed = [
+    const composeRunPrompt = (requestPrompt: string) => [
       instructionPrompt
         ? `# Instructions (read first)\n\n${formOverride}${instructionPrompt}${cwdHint}${linkedDirsHint}${ECHO_GUARD}\n\n---\n`
         : cwdHint
@@ -7739,11 +7742,15 @@ export async function startServer({
             : formOverride
               ? `# Instructions\n\n${formOverride}${ECHO_GUARD}\n\n---\n`
               : '',
-      `# User request\n\n${userRequestPrompt}${attachmentHint}${commentHint}`,
+      `# User request\n\n${requestPrompt}${attachmentHint}${commentHint}`,
       promptImagePaths.length
         ? `\n\n${promptImagePaths.map((p) => `@${p}`).join(' ')}`
         : '',
     ].join('');
+    const composed = composeRunPrompt(userRequestPrompt);
+    const acpFreshSessionPrompt = shouldSkipTranscript
+      ? composeRunPrompt(fullTranscriptUserRequestPrompt)
+      : undefined;
     run.promptTelemetry = buildPromptStackTelemetry({
       composedPrompt: composed,
       sections: [
@@ -9620,6 +9627,7 @@ export async function startServer({
       acpSession = attachAcpSession({
         child,
         prompt: composed,
+        freshSessionPrompt: acpFreshSessionPrompt,
         cwd: effectiveCwd,
         model: safeModel,
         imagePaths: def.supportsImagePaths ? amrStagedImages : [],

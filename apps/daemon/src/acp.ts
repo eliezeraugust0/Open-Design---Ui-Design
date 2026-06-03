@@ -78,6 +78,7 @@ interface DetectAcpModelsOptions {
 interface AttachAcpSessionOptions {
   child: AcpChildProcess;
   prompt: string;
+  freshSessionPrompt?: string;
   cwd?: string;
   model?: string | null;
   imagePaths?: string[];
@@ -813,6 +814,7 @@ export async function detectAcpModels({
 export function attachAcpSession({
   child,
   prompt,
+  freshSessionPrompt,
   cwd,
   model,
   imagePaths = [],
@@ -957,12 +959,16 @@ export function attachAcpSession({
   const sendPrompt = () => {
     promptRequestId = nextId;
     expectedId = promptRequestId;
+    const promptText =
+      sessionStartMethod === 'session/new' && freshSessionPrompt
+        ? freshSessionPrompt
+        : prompt;
     writeRpc(
       promptRequestId,
       'session/prompt',
       {
         sessionId,
-        prompt: buildPromptBlocks(prompt, imagePaths),
+        prompt: buildPromptBlocks(promptText, imagePaths),
       },
       'session/prompt',
     );
@@ -1154,6 +1160,9 @@ export function attachAcpSession({
     }
     const update = asObject(params?.update);
     if (obj.method === 'session/update' && update) {
+      if (promptRequestId === null) {
+        return;
+      }
       if (update.sessionUpdate !== 'agent_message_chunk' && update.sessionUpdate !== 'agent_thought_chunk') {
         send('agent', {
           type: 'status',
@@ -1316,7 +1325,7 @@ export function attachAcpSession({
       }
       return;
     }
-    if (obj.id !== expectedId || !result) {
+    if (obj.id !== expectedId) {
       return;
     }
     if (expectedId === 1) {
@@ -1324,7 +1333,10 @@ export function attachAcpSession({
       return;
     }
     if (obj.id === sessionStartRequestId) {
-      handleSessionStartResult(result, rawLine);
+      handleSessionStartResult(result ?? {}, rawLine);
+      return;
+    }
+    if (!result) {
       return;
     }
     if (promptRequestId !== null && obj.id === promptRequestId) {

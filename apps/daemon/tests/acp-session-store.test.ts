@@ -13,12 +13,12 @@ test('ACP session store persists sessions per conversation agent key', () => {
 
   setAcpConversationSession(
     dataDir,
-    { projectId: 'project-1', conversationId: 'conversation-1', agentId: 'kimi' },
+    { projectId: 'project-1', conversationId: 'conversation-1', agentId: 'agent-a' },
     'session-a',
   );
   setAcpConversationSession(
     dataDir,
-    { projectId: 'project-1', conversationId: 'conversation-2', agentId: 'kimi' },
+    { projectId: 'project-1', conversationId: 'conversation-2', agentId: 'agent-a' },
     'session-b',
   );
 
@@ -26,7 +26,7 @@ test('ACP session store persists sessions per conversation agent key', () => {
     getAcpConversationSession(dataDir, {
       projectId: 'project-1',
       conversationId: 'conversation-1',
-      agentId: 'kimi',
+      agentId: 'agent-a',
     }),
     'session-a',
   );
@@ -34,7 +34,7 @@ test('ACP session store persists sessions per conversation agent key', () => {
     getAcpConversationSession(dataDir, {
       projectId: 'project-1',
       conversationId: 'conversation-2',
-      agentId: 'kimi',
+      agentId: 'agent-a',
     }),
     'session-b',
   );
@@ -45,7 +45,7 @@ test('ACP session store ignores unsafe keys', () => {
 
   setAcpConversationSession(
     dataDir,
-    { projectId: '../project', conversationId: 'conversation-1', agentId: 'kimi' },
+    { projectId: '../project', conversationId: 'conversation-1', agentId: 'agent-a' },
     'session-a',
   );
 
@@ -53,7 +53,7 @@ test('ACP session store ignores unsafe keys', () => {
     getAcpConversationSession(dataDir, {
       projectId: '../project',
       conversationId: 'conversation-1',
-      agentId: 'kimi',
+      agentId: 'agent-a',
     }),
     null,
   );

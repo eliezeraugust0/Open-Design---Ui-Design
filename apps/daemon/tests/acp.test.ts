@@ -240,6 +240,70 @@ test('attachAcpSession restores an existing ACP session before prompting', () =>
   assert.deepEqual(sessionIds, ['session-previous']);
 });
 
+test('attachAcpSession accepts id-less restore completions without a result object', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpCompletion(child, 2);
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[2]?.params, {
+    sessionId: 'session-previous',
+    prompt: [{ type: 'text', text: 'continue' }],
+  });
+});
+
+test('attachAcpSession ignores restored ACP history before the next prompt starts', () => {
+  const child = new FakeAcpChild();
+  const events: Array<{ event: string; payload: unknown }> = [];
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: (event, payload) => events.push({ event, payload }),
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpUpdate(child, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { text: 'old restored answer' },
+  });
+  writeAcpResult(child, 2, {});
+  writeAcpUpdate(child, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { text: 'new answer' },
+  });
+  writeAcpResult(child, 3, {});
+
+  const textDeltas = events
+    .filter((entry) => entry.event === 'agent' && (entry.payload as { type?: unknown }).type === 'text_delta')
+    .map((entry) => (entry.payload as { delta?: unknown }).delta);
+
+  assert.deepEqual(textDeltas, ['new answer']);
+});
+
 test('attachAcpSession falls back to a new ACP session when restore is unsupported', () => {
   const child = new FakeAcpChild();
   const writes: string[] = [];
@@ -249,6 +313,7 @@ test('attachAcpSession falls back to a new ACP session when restore is unsupport
   attachAcpSession({
     child: child as never,
     prompt: 'continue',
+    freshSessionPrompt: 'full transcript',
     cwd: '/tmp/od-project',
     model: null,
     mcpServers: [],
@@ -271,7 +336,45 @@ test('attachAcpSession falls back to a new ACP session when restore is unsupport
     'session/new',
     'session/prompt',
   ]);
+  const promptRequest = requests.find((entry) => entry.method === 'session/prompt');
+  assert.deepEqual(promptRequest?.params, {
+    sessionId: 'session-next',
+    prompt: [{ type: 'text', text: 'full transcript' }],
+  });
   assert.deepEqual(sessionIds, ['session-next']);
+});
+
+test('attachAcpSession reapplies selected model after id-less restore', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: 'selected-model',
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 2, {});
+  writeAcpResult(child, 3, {});
+  writeAcpResult(child, 4, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/set_model',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[2]?.params, {
+    sessionId: 'session-previous',
+    modelId: 'selected-model',
+  });
 });
 
 test('attachAcpSession includes image attachments as ACP resource links', () => {
@@ -1122,6 +1225,10 @@ function parseRpcWrites(writes: string[]): Array<Record<string, unknown>> {
 
 function writeAcpResult(child: FakeAcpChild, id: number, result: unknown): void {
   child.stdout.write(`${JSON.stringify({ id, result })}\n`);
+}
+
+function writeAcpCompletion(child: FakeAcpChild, id: number): void {
+  child.stdout.write(`${JSON.stringify({ id })}\n`);
 }
 
 function writeAcpError(child: FakeAcpChild, id: number, error: unknown): void {
