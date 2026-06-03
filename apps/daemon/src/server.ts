@@ -2845,6 +2845,10 @@ export function shouldSkipTranscriptForAgent(def, acpResumeSessionId) {
   );
 }
 
+export function shouldStartFreshAcpSessionForDefaultModel(model) {
+  return typeof model === 'string' && model.trim().toLowerCase() === 'default';
+}
+
 export function createFinalizedMessageTelemetryReporter({
   design,
   db,
@@ -7628,10 +7632,13 @@ export async function startServer({
       typeof agentId === 'string' && agentId
         ? { projectId, conversationId, agentId }
         : null;
-    const acpResumeSessionId =
+    const acpStoredSessionId =
       def.streamFormat === 'acp-json-rpc' && acpConversationSessionKey
         ? getAcpConversationSession(RUNTIME_DATA_DIR, acpConversationSessionKey)
         : null;
+    const acpResumeSessionId = shouldStartFreshAcpSessionForDefaultModel(model)
+      ? null
+      : acpStoredSessionId;
     const agentSupportsSessionResume =
       def.resumesSessionViaCli === true || def.streamFormat === 'pi-rpc';
     const agentResumeCtx =

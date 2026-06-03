@@ -240,7 +240,7 @@ test('attachAcpSession restores an existing ACP session before prompting', () =>
   assert.deepEqual(sessionIds, ['session-previous']);
 });
 
-test('attachAcpSession accepts id-less restore completions without a result object', () => {
+test('attachAcpSession accepts session/load completions with a null result', () => {
   const child = new FakeAcpChild();
   const writes: string[] = [];
   child.stdin.on('data', (chunk) => writes.push(String(chunk)));
@@ -256,7 +256,7 @@ test('attachAcpSession accepts id-less restore completions without a result obje
   });
 
   writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
-  writeAcpCompletion(child, 2);
+  writeAcpResult(child, 2, null);
   writeAcpResult(child, 3, {});
 
   const requests = parseRpcWrites(writes);
@@ -445,8 +445,8 @@ test('attachAcpSession falls back to a new ACP session when restore is unsupport
   const requests = parseRpcWrites(writes);
   assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
     'initialize',
-    'session/load',
     'session/resume',
+    'session/load',
     'session/new',
     'session/prompt',
   ]);
@@ -508,10 +508,10 @@ test('attachAcpSession falls back to legacy model selection after restored confi
 
   writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
   writeAcpResult(child, 2, {});
-  writeAcpError(child, 3, 'unknown config option', -32602);
-  writeAcpError(child, 4, 'unknown config option', -32602);
-  writeAcpError(child, 5, 'unknown config option', -32602);
-  writeAcpError(child, 6, 'unknown config option', -32602);
+  writeAcpError(child, 3, { code: -32602, message: 'unknown config option' });
+  writeAcpError(child, 4, { code: -32602, message: 'unknown config option' });
+  writeAcpError(child, 5, { code: -32602, message: 'unknown config option' });
+  writeAcpError(child, 6, { code: -32602, message: 'unknown config option' });
   writeAcpResult(child, 7, {});
   writeAcpResult(child, 8, {});
 

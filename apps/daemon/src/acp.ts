@@ -445,9 +445,6 @@ function restoreMethodsFromInitializeResult(
   const agentCapabilities = asObject(result?.agentCapabilities);
   if (!agentCapabilities) return [];
   const out: Array<'session/load' | 'session/resume'> = [];
-  if (agentCapabilities.loadSession === true || agentCapabilities.load_session === true) {
-    out.push('session/load');
-  }
   const sessionCapabilities = asObject(agentCapabilities.sessionCapabilities);
   if (
     sessionCapabilities &&
@@ -456,6 +453,9 @@ function restoreMethodsFromInitializeResult(
     sessionCapabilities.resume !== null
   ) {
     out.push('session/resume');
+  }
+  if (agentCapabilities.loadSession === true || agentCapabilities.load_session === true) {
+    out.push('session/load');
   }
   return out;
 }

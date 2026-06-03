@@ -7,6 +7,7 @@ import {
   shouldSkipTranscriptForAgent,
   shouldReportRunCompletedFromMessage,
   shouldReportRunCompletionTelemetryFallbackStatus,
+  shouldStartFreshAcpSessionForDefaultModel,
   telemetryPromptFromRunRequest,
 } from '../src/server.js';
 
@@ -261,6 +262,13 @@ describe('Langfuse message finalization gate', () => {
     });
 
     expect(prompt).toBe(message);
+  });
+
+  it('starts a fresh ACP session only when default is explicitly selected', () => {
+    expect(shouldStartFreshAcpSessionForDefaultModel('default')).toBe(true);
+    expect(shouldStartFreshAcpSessionForDefaultModel(' default ')).toBe(true);
+    expect(shouldStartFreshAcpSessionForDefaultModel('custom-model')).toBe(false);
+    expect(shouldStartFreshAcpSessionForDefaultModel(undefined)).toBe(false);
   });
 
   it('invokes Langfuse reporting once when the final message write is marked', () => {
