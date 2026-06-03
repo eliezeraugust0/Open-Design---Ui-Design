@@ -435,6 +435,31 @@ function acpArtifactWritePath(update: JsonObject): string | null {
   return null;
 }
 
+function hasOwn(obj: JsonObject, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function restoreMethodsFromInitializeResult(
+  result: JsonObject | null,
+): Array<'session/load' | 'session/resume'> {
+  const agentCapabilities = asObject(result?.agentCapabilities);
+  if (!agentCapabilities) return [];
+  const out: Array<'session/load' | 'session/resume'> = [];
+  if (agentCapabilities.loadSession === true || agentCapabilities.load_session === true) {
+    out.push('session/load');
+  }
+  const sessionCapabilities = asObject(agentCapabilities.sessionCapabilities);
+  if (
+    sessionCapabilities &&
+    hasOwn(sessionCapabilities, 'resume') &&
+    sessionCapabilities.resume !== false &&
+    sessionCapabilities.resume !== null
+  ) {
+    out.push('session/resume');
+  }
+  return out;
+}
+
 export function createJsonLineStream(onMessage: (message: unknown, rawLine: string) => void) {
   let buffer = '';
   let pendingJson = '';
@@ -841,9 +866,7 @@ export function attachAcpSession({
   let setModelRequestId: JsonRpcId | null = null;
   let sessionStartRequestId: JsonRpcId | null = null;
   let sessionStartMethod: 'session/load' | 'session/resume' | 'session/new' | null = null;
-  const restoreMethods: Array<'session/load' | 'session/resume'> = resumeSessionId
-    ? ['session/load', 'session/resume']
-    : [];
+  let restoreMethods: Array<'session/load' | 'session/resume'> = [];
   let sessionId: string | null = null;
   let activeModel: string | null = null;
   let modelConfigId: string | null = null;
@@ -1333,6 +1356,7 @@ export function attachAcpSession({
       return;
     }
     if (expectedId === 1) {
+      restoreMethods = resumeSessionId ? restoreMethodsFromInitializeResult(result) : [];
       sendNextSessionStart();
       return;
     }

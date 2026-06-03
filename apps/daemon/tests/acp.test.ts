@@ -222,7 +222,7 @@ test('attachAcpSession restores an existing ACP session before prompting', () =>
     send: () => {},
   });
 
-  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
   writeAcpResult(child, 2, {});
   writeAcpResult(child, 3, {});
 
@@ -255,7 +255,7 @@ test('attachAcpSession accepts id-less restore completions without a result obje
     send: () => {},
   });
 
-  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
   writeAcpCompletion(child, 2);
   writeAcpResult(child, 3, {});
 
@@ -311,9 +311,73 @@ test('attachAcpSession does not persist the ACP session when the prompt fails', 
 
   writeAcpResult(child, 1, {});
   writeAcpResult(child, 2, { sessionId: 'session-1' });
-  writeAcpError(child, 3, 'prompt failed', -32603);
+  writeAcpError(child, 3, { code: -32603, message: 'prompt failed' });
 
   assert.deepEqual(sessionIds, []);
+});
+
+test('attachAcpSession skips restore calls when initialize does not advertise support', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    freshSessionPrompt: 'full transcript',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 2, { sessionId: 'session-next' });
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/new',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[2]?.params, {
+    sessionId: 'session-next',
+    prompt: [{ type: 'text', text: 'full transcript' }],
+  });
+});
+
+test('attachAcpSession resumes when initialize advertises session resume', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, { agentCapabilities: { sessionCapabilities: { resume: {} } } });
+  writeAcpResult(child, 2, {});
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/resume',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[1]?.params, {
+    cwd: path.resolve('/tmp/od-project'),
+    mcpServers: [],
+    sessionId: 'session-previous',
+  });
 });
 
 test('attachAcpSession ignores restored ACP history before the next prompt starts', () => {
@@ -330,7 +394,7 @@ test('attachAcpSession ignores restored ACP history before the next prompt start
     send: (event, payload) => events.push({ event, payload }),
   });
 
-  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
   writeAcpUpdate(child, {
     sessionUpdate: 'agent_message_chunk',
     content: { text: 'old restored answer' },
@@ -367,7 +431,12 @@ test('attachAcpSession falls back to a new ACP session when restore is unsupport
     send: () => {},
   });
 
-  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 1, {
+    agentCapabilities: {
+      loadSession: true,
+      sessionCapabilities: { resume: {} },
+    },
+  });
   writeAcpError(child, 2, { code: -32601, message: 'method not found' });
   writeAcpError(child, 3, { code: -32601, message: 'method not found' });
   writeAcpResult(child, 4, { sessionId: 'session-next' });
@@ -404,7 +473,7 @@ test('attachAcpSession reapplies selected model after id-less restore', () => {
     send: () => {},
   });
 
-  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
   writeAcpResult(child, 2, {});
   writeAcpResult(child, 3, {});
   writeAcpResult(child, 4, {});
