@@ -510,8 +510,10 @@ test('attachAcpSession falls back to legacy model selection after restored confi
   writeAcpResult(child, 2, {});
   writeAcpError(child, 3, 'unknown config option', -32602);
   writeAcpError(child, 4, 'unknown config option', -32602);
-  writeAcpResult(child, 5, {});
-  writeAcpResult(child, 6, {});
+  writeAcpError(child, 5, 'unknown config option', -32602);
+  writeAcpError(child, 6, 'unknown config option', -32602);
+  writeAcpResult(child, 7, {});
+  writeAcpResult(child, 8, {});
 
   const requests = parseRpcWrites(writes);
   assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
@@ -519,10 +521,18 @@ test('attachAcpSession falls back to legacy model selection after restored confi
     'session/load',
     'session/set_config_option',
     'session/set_config_option',
+    'session/set_config_option',
+    'session/set_config_option',
     'session/set_model',
     'session/prompt',
   ]);
-  assert.deepEqual(requests[4]?.params, {
+  assert.deepEqual(requests.slice(2, 6).map((entry) => entry.params), [
+    { sessionId: 'session-previous', configId: 'model', value: 'selected-model' },
+    { sessionId: 'session-previous', configId: 'models', value: 'selected-model' },
+    { sessionId: 'session-previous', configId: 'modelid', value: 'selected-model' },
+    { sessionId: 'session-previous', configId: 'modelids', value: 'selected-model' },
+  ]);
+  assert.deepEqual(requests[6]?.params, {
     sessionId: 'session-previous',
     modelId: 'selected-model',
   });

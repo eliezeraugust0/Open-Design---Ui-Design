@@ -63,7 +63,6 @@ interface AcpModelConfigOption {
 }
 
 const MODEL_CONFIG_OPTION_IDS = new Set(['model', 'models', 'modelid', 'modelids']);
-const RESTORE_MODEL_CONFIG_OPTION_IDS = ['model', 'models'];
 
 interface DetectAcpModelsOptions {
   bin: string;
@@ -1150,7 +1149,7 @@ export function attachAcpSession({
         : [
             ...(
               restored
-                ? RESTORE_MODEL_CONFIG_OPTION_IDS.map((configId) => ({
+                ? Array.from(MODEL_CONFIG_OPTION_IDS).map((configId) => ({
                     method: 'session/set_config_option',
                     params: { sessionId, configId, value: model },
                   }))
