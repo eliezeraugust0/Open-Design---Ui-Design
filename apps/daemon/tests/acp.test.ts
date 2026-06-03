@@ -271,6 +271,51 @@ test('attachAcpSession accepts id-less restore completions without a result obje
   });
 });
 
+test('attachAcpSession persists the ACP session only after the prompt completes', () => {
+  const child = new FakeAcpChild();
+  const sessionIds: string[] = [];
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'hello',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    onSessionId: (sessionId) => sessionIds.push(sessionId),
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 2, { sessionId: 'session-1' });
+
+  assert.deepEqual(sessionIds, []);
+
+  writeAcpResult(child, 3, {});
+
+  assert.deepEqual(sessionIds, ['session-1']);
+});
+
+test('attachAcpSession does not persist the ACP session when the prompt fails', () => {
+  const child = new FakeAcpChild();
+  const sessionIds: string[] = [];
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'hello',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    onSessionId: (sessionId) => sessionIds.push(sessionId),
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 2, { sessionId: 'session-1' });
+  writeAcpError(child, 3, 'prompt failed', -32603);
+
+  assert.deepEqual(sessionIds, []);
+});
+
 test('attachAcpSession ignores restored ACP history before the next prompt starts', () => {
   const child = new FakeAcpChild();
   const events: Array<{ event: string; payload: unknown }> = [];

@@ -856,6 +856,7 @@ export function attachAcpSession({
   let finished = false;
   let fatal = false;
   let aborted = false;
+  let persistedSessionId: string | null = null;
   let stageTimer: TimerHandle | null = null;
   let dsmlArtifactSuppressor: ArtifactTextSuppressor | null = null;
   let dsmlArtifactSuppressorToolCallId: string | null = null;
@@ -1007,6 +1008,12 @@ export function attachAcpSession({
     child.once('close', () => clearTimeout(cleanExitTimer));
   };
 
+  const persistCompletedSession = () => {
+    if (!sessionId || sessionId === persistedSessionId) return;
+    persistedSessionId = sessionId;
+    onSessionId?.(sessionId);
+  };
+
   const replyPermission = (raw: JsonObject) => {
     const params = asObject(raw.params);
     const optionId = choosePermissionOutcome(params?.options);
@@ -1081,9 +1088,6 @@ export function attachAcpSession({
     const modelConfig = findModelConfigOption(result.configOptions);
     modelConfigId = modelConfig?.configId ?? null;
     activeModel = currentModelFromSessionResult(result);
-    if (sessionId) {
-      onSessionId?.(sessionId);
-    }
     if (sessionId && activeModel) {
       send('agent', { type: 'status', label: 'model', model: activeModel });
     }
@@ -1348,6 +1352,8 @@ export function attachAcpSession({
         return;
       }
       finishCleanPrompt(result.usage);
+      persistCompletedSession();
+      persistCompletedSession();
       return;
     }
     if (sessionId && model && model !== 'default' && obj.id === expectedId) {
