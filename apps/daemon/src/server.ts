@@ -2853,6 +2853,10 @@ export function shouldStartFreshAcpSessionForDefaultModel(model) {
   );
 }
 
+export function shouldBuildAcpFreshSessionPrompt(def, shouldSkipTranscript) {
+  return def?.streamFormat === 'acp-json-rpc' && shouldSkipTranscript === true;
+}
+
 export function createFinalizedMessageTelemetryReporter({
   design,
   db,
@@ -7761,7 +7765,7 @@ export async function startServer({
         : '',
     ].join('');
     const composed = composeRunPrompt(userRequestPrompt);
-    const acpFreshSessionPrompt = shouldSkipTranscript
+    const acpFreshSessionPrompt = shouldBuildAcpFreshSessionPrompt(def, shouldSkipTranscript)
       ? composeRunPrompt(fullTranscriptUserRequestPrompt)
       : undefined;
     run.promptTelemetry = buildPromptStackTelemetry({

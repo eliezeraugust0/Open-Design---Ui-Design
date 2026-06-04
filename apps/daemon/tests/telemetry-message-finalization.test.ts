@@ -4,6 +4,7 @@ import {
   FORM_ANSWERED_GENERIC_OVERRIDE,
   composeChatUserRequestForAgent,
   createFinalizedMessageTelemetryReporter,
+  shouldBuildAcpFreshSessionPrompt,
   shouldSkipTranscriptForAgent,
   shouldReportRunCompletedFromMessage,
   shouldReportRunCompletionTelemetryFallbackStatus,
@@ -272,6 +273,21 @@ describe('Langfuse message finalization gate', () => {
     expect(shouldStartFreshAcpSessionForDefaultModel(null)).toBe(true);
     expect(shouldStartFreshAcpSessionForDefaultModel(undefined)).toBe(true);
     expect(shouldStartFreshAcpSessionForDefaultModel('custom-model')).toBe(false);
+  });
+
+  it('only builds the fresh-session fallback prompt for ACP transcript-skipping runs', () => {
+    expect(
+      shouldBuildAcpFreshSessionPrompt({ streamFormat: 'acp-json-rpc' }, true),
+    ).toBe(true);
+    expect(
+      shouldBuildAcpFreshSessionPrompt({ streamFormat: 'pi-rpc' }, true),
+    ).toBe(false);
+    expect(
+      shouldBuildAcpFreshSessionPrompt({ streamFormat: 'plain' }, true),
+    ).toBe(false);
+    expect(
+      shouldBuildAcpFreshSessionPrompt({ streamFormat: 'acp-json-rpc' }, false),
+    ).toBe(false);
   });
 
   it('invokes Langfuse reporting once when the final message write is marked', () => {
