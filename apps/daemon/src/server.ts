@@ -2846,7 +2846,11 @@ export function shouldSkipTranscriptForAgent(def, acpResumeSessionId) {
 }
 
 export function shouldStartFreshAcpSessionForDefaultModel(model) {
-  return typeof model === 'string' && model.trim().toLowerCase() === 'default';
+  if (model === null || model === undefined) return true;
+  return typeof model === 'string' && (
+    model.trim().length === 0 ||
+    model.trim().toLowerCase() === 'default'
+  );
 }
 
 export function createFinalizedMessageTelemetryReporter({
