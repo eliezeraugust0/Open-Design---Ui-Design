@@ -316,6 +316,37 @@ test('attachAcpSession does not persist the ACP session when the prompt fails', 
   assert.deepEqual(sessionIds, []);
 });
 
+test('attachAcpSession treats session persistence failures as best-effort', () => {
+  const child = new FakeAcpChild();
+  const events: Array<{ event: string; payload: unknown }> = [];
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  try {
+    attachAcpSession({
+      child: child as never,
+      prompt: 'hello',
+      cwd: '/tmp/od-project',
+      model: null,
+      mcpServers: [],
+      onSessionId: () => {
+        throw new Error('disk full');
+      },
+      send: (event, payload) => events.push({ event, payload }),
+    });
+
+    writeAcpResult(child, 1, {});
+    writeAcpResult(child, 2, { sessionId: 'session-1' });
+    writeAcpResult(child, 3, {});
+
+    assert.equal(events.some((entry) => entry.event === 'error'), false);
+    assert.equal(child.stdin.writableEnded, true);
+    assert.equal(warn.mock.calls.length, 1);
+    assert.match(String(warn.mock.calls[0]?.[0]), /session cache persistence failed/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 test('attachAcpSession skips restore calls when initialize does not advertise support', () => {
   const child = new FakeAcpChild();
   const writes: string[] = [];

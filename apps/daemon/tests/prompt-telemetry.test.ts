@@ -336,6 +336,28 @@ describe('prompt telemetry builder', () => {
     expect(flat.promptStack_rawBytes).toBeUndefined();
   });
 
+  it('captures ACP fresh-session fallback prompts as redacted content', () => {
+    const telemetry = buildPromptStackTelemetry({
+      composedPrompt: 'latest turn only',
+      sections: [
+        { kind: 'userRequest', content: 'latest turn only' },
+        {
+          kind: 'acpFreshSessionPrompt',
+          content: 'full transcript fallback with /Users/alice/project/file.ts',
+        },
+      ],
+    });
+
+    const fallback = telemetry.sections.find(
+      (section) => section.kind === 'acpFreshSessionPrompt',
+    );
+    expect(fallback?.present).toBe(true);
+    expect(fallback?.contentMode).toBe('redacted-section-content');
+    expect(fallback?.redactedContent).toBe(
+      `full transcript fallback with ${PROMPT_STACK_PATH_MARKER}`,
+    );
+  });
+
   it('applies per-section limits and total budget in diagnostic priority order', () => {
     const huge = 'x'.repeat(120 * 1024);
     const telemetry = buildPromptStackTelemetry({

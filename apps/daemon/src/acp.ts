@@ -1035,7 +1035,11 @@ export function attachAcpSession({
   const persistCompletedSession = () => {
     if (!sessionId || sessionId === persistedSessionId) return;
     persistedSessionId = sessionId;
-    onSessionId?.(sessionId);
+    try {
+      onSessionId?.(sessionId);
+    } catch (err) {
+      console.warn('[acp] session cache persistence failed:', err);
+    }
   };
 
   const replyPermission = (raw: JsonObject) => {

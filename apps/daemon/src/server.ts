@@ -7775,6 +7775,7 @@ export async function startServer({
         { kind: 'clientSystemPrompt', content: clientInstructionPrompt },
         { kind: 'echoGuard', content: ECHO_GUARD },
         { kind: 'userRequest', content: userRequestPrompt },
+        { kind: 'acpFreshSessionPrompt', content: acpFreshSessionPrompt },
         { kind: 'skillPrompt', content: promptTelemetryParts?.skillPrompt },
         {
           kind: 'designSystemPrompt',
