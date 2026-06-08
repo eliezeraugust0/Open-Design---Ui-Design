@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-interface AcpSessionRecord {
+export interface AcpSessionRecord {
   sessionId: string;
+  model: string;
   updatedAt: number;
 }
 
@@ -41,8 +42,13 @@ function readMap(dataDir: string): AcpSessionMap {
       if (!value || typeof value !== 'object') continue;
       const record = value as Partial<AcpSessionRecord>;
       if (typeof record.sessionId !== 'string' || !record.sessionId.trim()) continue;
+      const model =
+        typeof record.model === 'string' && record.model.trim()
+          ? record.model.trim()
+          : '';
       out[key] = {
         sessionId: record.sessionId,
+        model,
         updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0,
       };
     }
@@ -61,19 +67,27 @@ function writeMap(dataDir: string, map: AcpSessionMap): void {
 }
 
 export function getAcpConversationSession(dataDir: string, key: AcpSessionKey): string | null {
+  return getAcpConversationSessionRecord(dataDir, key)?.sessionId ?? null;
+}
+
+export function getAcpConversationSessionRecord(
+  dataDir: string,
+  key: AcpSessionKey,
+): AcpSessionRecord | null {
   const id = mapKey(key);
   if (!id) return null;
-  return readMap(dataDir)[id]?.sessionId ?? null;
+  return readMap(dataDir)[id] ?? null;
 }
 
 export function setAcpConversationSession(
   dataDir: string,
   key: AcpSessionKey,
   sessionId: string,
+  model = '',
 ): void {
   const id = mapKey(key);
   if (!id || !sessionId.trim()) return;
   const map = readMap(dataDir);
-  map[id] = { sessionId, updatedAt: Date.now() };
+  map[id] = { sessionId, model: model.trim(), updatedAt: Date.now() };
   writeMap(dataDir, map);
 }

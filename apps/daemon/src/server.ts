@@ -210,8 +210,9 @@ import {
 } from './plugins/marketplaces.js';
 import { composeMemoryBody, extractFromMessage } from './memory.js';
 import { attachAcpSession } from './acp.js';
+import { acquireAcpSessionRunLock } from './acp-session-lock.js';
 import {
-  getAcpConversationSession,
+  getAcpConversationSessionRecord,
   setAcpConversationSession,
 } from './acp-session-store.js';
 import { attachPiRpcSession } from './pi-rpc.js';
@@ -2851,6 +2852,21 @@ export function shouldStartFreshAcpSessionForDefaultModel(model) {
     model.trim().length === 0 ||
     model.trim().toLowerCase() === 'default'
   );
+}
+
+export function normalizeAcpSessionModel(model) {
+  if (typeof model !== 'string') return 'default';
+  const trimmed = model.trim();
+  return trimmed.length > 0 && trimmed.toLowerCase() !== 'default'
+    ? trimmed
+    : 'default';
+}
+
+export function shouldResumeAcpSessionForModel(storedModel, requestedModel) {
+  if (typeof storedModel !== 'string' || storedModel.trim().length === 0) {
+    return false;
+  }
+  return storedModel.trim() === normalizeAcpSessionModel(requestedModel);
 }
 
 export function shouldBuildAcpFreshSessionPrompt(def, shouldSkipTranscript) {
@@ -7640,13 +7656,16 @@ export async function startServer({
       typeof agentId === 'string' && agentId
         ? { projectId, conversationId, agentId }
         : null;
-    const acpStoredSessionId =
+    const acpStoredSession =
       def.streamFormat === 'acp-json-rpc' && acpConversationSessionKey
-        ? getAcpConversationSession(RUNTIME_DATA_DIR, acpConversationSessionKey)
+        ? getAcpConversationSessionRecord(RUNTIME_DATA_DIR, acpConversationSessionKey)
         : null;
-    const acpResumeSessionId = shouldStartFreshAcpSessionForDefaultModel(model)
-      ? null
-      : acpStoredSessionId;
+    const acpRequestedSessionModel = normalizeAcpSessionModel(model);
+    const acpResumeSessionId =
+      acpStoredSession &&
+      shouldResumeAcpSessionForModel(acpStoredSession.model, acpRequestedSessionModel)
+        ? acpStoredSession.sessionId
+        : null;
     const agentSupportsSessionResume =
       def.resumesSessionViaCli === true || def.streamFormat === 'pi-rpc';
     const agentResumeCtx =
@@ -8864,6 +8883,23 @@ export async function startServer({
       return;
     }
 
+    let acpSessionRunLockRelease: (() => void) | null = null;
+    if (
+      def.streamFormat === 'acp-json-rpc' &&
+      typeof acpResumeSessionId === 'string' &&
+      acpResumeSessionId.trim().length > 0
+    ) {
+      acpSessionRunLockRelease = await acquireAcpSessionRunLock(
+        `${def.id}:${acpResumeSessionId}`,
+      );
+      if (run.cancelRequested || design.runs.isTerminal(run.status)) {
+        acpSessionRunLockRelease();
+        revokeToolToken('child_exit');
+        unregisterChatAgentEventSink();
+        return;
+      }
+    }
+
     run.status = 'running';
     run.updatedAt = Date.now();
     send('start', {
@@ -9035,6 +9071,7 @@ export async function startServer({
       }
     } catch (err) {
       cleanupPromptFile();
+      acpSessionRunLockRelease?.();
       revokeToolToken('child_exit');
       unregisterChatAgentEventSink();
       send('error', createSseErrorPayload('AGENT_EXECUTION_FAILED', `spawn failed: ${err.message}`));
@@ -9653,7 +9690,12 @@ export async function startServer({
         envFormat: def.acpMcpEnvFormat ?? 'array',
         resumeSessionId: acpResumeSessionId,
         onSessionId: acpConversationSessionKey
-          ? (sessionId) => setAcpConversationSession(RUNTIME_DATA_DIR, acpConversationSessionKey, sessionId)
+          ? (sessionId) => setAcpConversationSession(
+              RUNTIME_DATA_DIR,
+              acpConversationSessionKey,
+              sessionId,
+              acpRequestedSessionModel,
+            )
           : undefined,
         ...(def.id === 'amr' ? { modelUnavailableErrorCode: 'AMR_MODEL_UNAVAILABLE' } : {}),
         send: (event, data) => {
@@ -9749,6 +9791,7 @@ export async function startServer({
       clearInactivityWatchdog();
       cleanupPromptFile();
       flushVisibleAgentStderr();
+      acpSessionRunLockRelease?.();
       revokeToolToken('child_exit');
       unregisterChatAgentEventSink();
       send('error', createSseErrorPayload('AGENT_EXECUTION_FAILED', err.message));
@@ -10120,6 +10163,7 @@ export async function startServer({
       }
       finishWithRetryDecision(status, code, signal);
       } finally {
+        acpSessionRunLockRelease?.();
         // Best-effort cleanup of the per-run agy log file on every close
         // path — successful, failed, cancelled, or non-zero exit — so
         // /tmp doesn't accumulate one file per Antigravity run. The log

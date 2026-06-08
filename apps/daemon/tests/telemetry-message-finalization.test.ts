@@ -4,7 +4,9 @@ import {
   FORM_ANSWERED_GENERIC_OVERRIDE,
   composeChatUserRequestForAgent,
   createFinalizedMessageTelemetryReporter,
+  normalizeAcpSessionModel,
   shouldBuildAcpFreshSessionPrompt,
+  shouldResumeAcpSessionForModel,
   shouldSkipTranscriptForAgent,
   shouldReportRunCompletedFromMessage,
   shouldReportRunCompletionTelemetryFallbackStatus,
@@ -265,14 +267,16 @@ describe('Langfuse message finalization gate', () => {
     expect(prompt).toBe(message);
   });
 
-  it('starts a fresh ACP session when default selection is explicit or omitted', () => {
-    expect(shouldStartFreshAcpSessionForDefaultModel('default')).toBe(true);
-    expect(shouldStartFreshAcpSessionForDefaultModel(' default ')).toBe(true);
-    expect(shouldStartFreshAcpSessionForDefaultModel('')).toBe(true);
-    expect(shouldStartFreshAcpSessionForDefaultModel('   ')).toBe(true);
-    expect(shouldStartFreshAcpSessionForDefaultModel(null)).toBe(true);
-    expect(shouldStartFreshAcpSessionForDefaultModel(undefined)).toBe(true);
-    expect(shouldStartFreshAcpSessionForDefaultModel('custom-model')).toBe(false);
+  it('resumes ACP sessions only when the stored model binding matches', () => {
+    expect(normalizeAcpSessionModel('default')).toBe('default');
+    expect(normalizeAcpSessionModel('')).toBe('default');
+    expect(normalizeAcpSessionModel(null)).toBe('default');
+    expect(shouldResumeAcpSessionForModel('default', undefined)).toBe(true);
+    expect(shouldResumeAcpSessionForModel('default', '')).toBe(true);
+    expect(shouldResumeAcpSessionForModel('default', 'default')).toBe(true);
+    expect(shouldResumeAcpSessionForModel('custom-model', 'custom-model')).toBe(true);
+    expect(shouldResumeAcpSessionForModel('custom-model', 'default')).toBe(false);
+    expect(shouldResumeAcpSessionForModel('', 'default')).toBe(false);
   });
 
   it('only builds the fresh-session fallback prompt for ACP transcript-skipping runs', () => {
