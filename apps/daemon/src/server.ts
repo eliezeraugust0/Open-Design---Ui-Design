@@ -154,8 +154,10 @@ import {
   isDiffReviewSurfaceId,
   listSkillPluginCandidates,
   listInstalledPlugins,
+  listVisibleInstalledPlugins,
   listIterationsForRun,
   MissingInputError,
+  NonApplyablePluginError,
   pluginPromptBlock,
   pruneExpiredSnapshots,
   readPluginLockfile,
@@ -173,6 +175,7 @@ import {
   marketplaceManifestUrlForRegistry,
   marketplaceRegistryIdFromUrl,
 } from './plugins/marketplaces.js';
+import { buildBundleRegistryOverlayForPlugin } from './plugins/bundle.js';
 import {
   getSurface,
   listSurfacesForProject,
@@ -6918,9 +6921,10 @@ export async function startServer({
   // needed for the §12.5 walkthrough: list/get installed plugins, install
   // (SSE), uninstall, apply (returns ApplyResult + snapshotId), atom catalog,
   // and snapshot fetch by id (used by run replay tooling).
-  app.get('/api/plugins', async (_req, res) => {
+  app.get('/api/plugins', async (req, res) => {
     try {
-      const plugins = listInstalledPlugins(db);
+      const includeHidden = req.query.includeHidden === 'true' || req.query.includeHidden === '1';
+      const plugins = includeHidden ? listInstalledPlugins(db) : listVisibleInstalledPlugins(db);
       res.json({ plugins });
     } catch (err) {
       res.status(500).json({ error: String(err) });
@@ -7363,7 +7367,8 @@ export async function startServer({
 
       const registry = await loadPluginRegistryView();
       const connectorProbe = buildConnectorProbe(connectorService);
-      const computed = applyPlugin({ plugin, inputs, registry, locale, connectorProbe });
+      const expandedRegistry = buildBundleRegistryOverlayForPlugin(plugin, registry);
+      const computed = applyPlugin({ plugin, inputs, registry: expandedRegistry, locale, connectorProbe });
       // Plan §3.B2 — apply-time grants are merged into the snapshot's
       // capabilitiesGranted so the §9 capability gate sees them, but
       // they are NOT written back to installed_plugins.capabilities_granted.
@@ -7377,6 +7382,9 @@ export async function startServer({
     } catch (err) {
       if (err instanceof MissingInputError) {
         return res.status(422).json({ error: 'missing_inputs', fields: err.fields });
+      }
+      if (err instanceof NonApplyablePluginError) {
+        return res.status(409).json({ error: 'plugin_not_applyable', message: err.message });
       }
       res.status(500).json({ error: String(err) });
     }
@@ -9615,12 +9623,14 @@ export async function startServer({
       const warnings = [];
       const log = [];
       let plugin = null;
+      let plugins = [];
       let message = 'Install finished.';
       for await (const ev of installPlugin(db, { source: folder, roots: PLUGIN_REGISTRY_ROOTS })) {
         if (ev.message) log.push(ev.message);
         if (Array.isArray(ev.warnings)) warnings.splice(0, warnings.length, ...ev.warnings);
         if (ev.kind === 'success') {
           plugin = ev.plugin;
+          plugins = ev.plugins ?? [ev.plugin];
           message = `Installed ${ev.plugin.title}.`;
           break;
         }
@@ -9629,7 +9639,7 @@ export async function startServer({
           break;
         }
       }
-      res.status(plugin ? 200 : 400).json({ ok: Boolean(plugin), plugin, warnings, message, log });
+      res.status(plugin ? 200 : 400).json({ ok: Boolean(plugin), plugin, plugins, warnings, message, log });
     } catch (err) {
       const code = err && err.code;
       const status = code === 'ENOENT' || code === 'ENOTDIR' ? 404 : 400;

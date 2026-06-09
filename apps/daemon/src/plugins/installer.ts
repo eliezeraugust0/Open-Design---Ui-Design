@@ -25,6 +25,8 @@ import { x as tarExtract } from 'tar';
 import {
   defaultRegistryRoots,
   deleteInstalledPlugin,
+  getInstalledPlugin,
+  listInstalledPlugins,
   resolvePluginFolder,
   upsertInstalledPlugin,
   type ResolveOptions,
@@ -39,6 +41,12 @@ import type {
 import type Database from 'better-sqlite3';
 import { recordPluginEvent } from './events.js';
 import { upsertPluginLockfileEntry } from './lockfile.js';
+import {
+  bundleNamespaceForRecord,
+  isBundleManifest,
+  resolveBundleChildRecords,
+  type BundleChildRecord,
+} from './bundle.js';
 
 type SqliteDb = Database.Database;
 
@@ -51,6 +59,7 @@ export interface InstallProgressEvent {
 export interface InstallSuccessEvent {
   kind: 'success';
   plugin: InstalledPluginRecord;
+  plugins: InstalledPluginRecord[];
   warnings: string[];
 }
 
@@ -702,42 +711,93 @@ export async function* installFromLocalFolder(
     yield { kind: 'error', message: `Plugin id '${pluginId}' is not a safe folder name`, warnings };
     return;
   }
-  const destFolder = path.join(roots.userPluginsRoot, pluginId);
-
-  // Block overwriting a foreign plugin id. The destination folder may
-  // contain a previous version of the same id, in which case we replace it.
-  if (fs.existsSync(destFolder) && (opts.overwriteExisting ?? true) === false) {
-    yield { kind: 'error', message: `Destination folder already exists: ${destFolder}. Pass overwriteExisting=true to replace.`, warnings };
+  const installId = isBundleManifest(probe.record.manifest)
+    ? bundleNamespaceForRecord(probe.record)
+    : pluginId;
+  const destFolder = resolveInstallFolder(roots.userPluginsRoot, installId);
+  if (!destFolder.ok) {
+    yield { kind: 'error', message: `Plugin id '${installId}' is not a safe install path`, warnings };
     return;
   }
 
-  yield { kind: 'progress', phase: 'copying', message: `Copying to ${destFolder}` };
+  // Block overwriting a foreign plugin id. The destination folder may
+  // contain a previous version of the same id, in which case we replace it.
+  if (fs.existsSync(destFolder.path) && (opts.overwriteExisting ?? true) === false) {
+    yield { kind: 'error', message: `Destination folder already exists: ${destFolder.path}. Pass overwriteExisting=true to replace.`, warnings };
+    return;
+  }
+
+  yield { kind: 'progress', phase: 'copying', message: `Copying to ${destFolder.path}` };
   await fsp.mkdir(roots.userPluginsRoot, { recursive: true });
-  if (fs.existsSync(destFolder)) {
-    await fsp.rm(destFolder, { recursive: true, force: true });
+  if (fs.existsSync(destFolder.path)) {
+    await fsp.rm(destFolder.path, { recursive: true, force: true });
   }
   try {
-    await safeCopyTree(sourceFolder, destFolder, maxBytes);
+    await safeCopyTree(sourceFolder, destFolder.path, maxBytes);
   } catch (err) {
     yield { kind: 'error', message: `Copy failed: ${(err as Error).message}`, warnings };
-    await fsp.rm(destFolder, { recursive: true, force: true }).catch(() => undefined);
+    await fsp.rm(destFolder.path, { recursive: true, force: true }).catch(() => undefined);
     return;
   }
 
   yield { kind: 'progress', phase: 'parsing', message: 'Re-parsing destination' };
   const parsedOptions = buildResolveOptions({
-    folder: destFolder,
+    folder: destFolder.path,
     folderId: pluginId,
     sourceKind: recordedSourceKind,
     source: recordedSource,
   }, opts);
   const parsed = await resolvePluginFolder(parsedOptions);
   if (!parsed.ok) {
-    await fsp.rm(destFolder, { recursive: true, force: true }).catch(() => undefined);
+    await fsp.rm(destFolder.path, { recursive: true, force: true }).catch(() => undefined);
     yield { kind: 'error', message: parsed.errors.join('; '), warnings: [...warnings, ...parsed.warnings] };
     return;
   }
   warnings.push(...parsed.warnings);
+
+  if (isBundleManifest(parsed.record.manifest)) {
+    const namespace = bundleNamespaceForRecord(parsed.record);
+    const bundleRecord: InstalledPluginRecord = namespace === parsed.record.id
+      ? parsed.record
+      : { ...parsed.record, id: namespace };
+    const bundleChildren = await resolveBundleChildRecords({
+      bundleRoot: destFolder.path,
+      bundleRecord,
+      namespace,
+      sourceKind: recordedSourceKind,
+      source: recordedSource,
+      resolveOptions: buildResolveOptions({}, opts),
+    });
+    if (!bundleChildren.ok) {
+      await fsp.rm(destFolder.path, { recursive: true, force: true }).catch(() => undefined);
+      yield {
+        kind: 'error',
+        message: bundleChildren.errors.join('; '),
+        warnings: [...warnings, ...bundleChildren.warnings],
+      };
+      return;
+    }
+    warnings.push(...bundleChildren.warnings);
+
+    yield { kind: 'progress', phase: 'persisting', message: 'Writing installed_plugins rows' };
+    persistBundleRecords(db, bundleRecord, namespace, bundleChildren.records);
+    if (opts.lockfilePath) {
+      await upsertPluginLockfileEntry(opts.lockfilePath, bundleRecord);
+      for (const child of bundleChildren.records) {
+        await upsertPluginLockfileEntry(opts.lockfilePath, child.record);
+      }
+    }
+    for (const record of [bundleRecord, ...bundleChildren.records.map((child) => child.record)]) {
+      recordInstallEvent(opts, record, warnings);
+    }
+    yield {
+      kind: 'success',
+      plugin: bundleRecord,
+      plugins: [bundleRecord, ...bundleChildren.records.map((child) => child.record)],
+      warnings,
+    };
+    return;
+  }
 
   yield { kind: 'progress', phase: 'persisting', message: 'Writing installed_plugins row' };
   upsertInstalledPlugin(db, parsed.record);
@@ -745,28 +805,9 @@ export async function* installFromLocalFolder(
     await upsertPluginLockfileEntry(opts.lockfilePath, parsed.record);
   }
 
-  // Plan §3.II1 / §3.JJ1 — emit 'plugin.installed' OR
-  // 'plugin.upgraded' (per opts.eventKind) so ops dashboards +
-  // `od plugin events tail` see the operation land in the in-
-  // memory ring buffer. Best-effort; recordPluginEvent never
-  // throws.
-  recordPluginEvent({
-    kind:     opts.eventKind === 'upgraded' ? 'plugin.upgraded' : 'plugin.installed',
-    pluginId: parsed.record.id,
-    details:  {
-      version:    parsed.record.version,
-      sourceKind: parsed.record.sourceKind,
-      source:     parsed.record.source,
-      sourceMarketplaceId: parsed.record.sourceMarketplaceId,
-      sourceMarketplaceEntryName: parsed.record.sourceMarketplaceEntryName,
-      sourceMarketplaceEntryVersion: parsed.record.sourceMarketplaceEntryVersion,
-      marketplaceTrust: parsed.record.marketplaceTrust,
-      trust:      parsed.record.trust,
-      warnings:   warnings.length,
-    },
-  });
+  recordInstallEvent(opts, parsed.record, warnings);
 
-  yield { kind: 'success', plugin: parsed.record, warnings };
+  yield { kind: 'success', plugin: parsed.record, plugins: [parsed.record], warnings };
 }
 
 export interface UninstallResult {
@@ -780,8 +821,12 @@ export async function uninstallPlugin(
   id: string,
   roots: RegistryRoots = defaultRegistryRoots(),
 ): Promise<UninstallResult> {
-  const removed = deleteInstalledPlugin(db, id);
-  const folder = path.join(roots.userPluginsRoot, id);
+  const target = getInstalledPlugin(db, id);
+  const bundleTarget = resolveBundleUninstallTarget(db, id, target);
+  const folder = bundleTarget?.folder ?? path.join(roots.userPluginsRoot, id);
+  const removed = bundleTarget
+    ? deleteInstalledPluginIds(db, bundleTarget.ids)
+    : deleteInstalledPlugin(db, id);
   let removedFolder: string | undefined;
   try {
     await fsp.rm(folder, { recursive: true, force: true });
@@ -805,6 +850,39 @@ export async function uninstallPlugin(
     });
   }
   return { ok: removed || removedFolder !== undefined, removedFolder };
+}
+
+function resolveBundleUninstallTarget(
+  db: SqliteDb,
+  id: string,
+  target: InstalledPluginRecord | null,
+): { ids: string[]; folder: string } | null {
+  const namespace = target && isBundleManifest(target.manifest)
+    ? id
+    : id.includes('/')
+      ? id.slice(0, id.lastIndexOf('/'))
+      : null;
+  if (!namespace) return null;
+
+  const rows = listInstalledPlugins(db).filter((row) => row.id === namespace || row.id.startsWith(`${namespace}/`));
+  if (rows.length === 0) return null;
+  const root = rows.find((row) => row.id === namespace);
+  if (!root) return null;
+  return {
+    ids: rows.map((row) => row.id),
+    folder: root.fsPath,
+  };
+}
+
+function deleteInstalledPluginIds(db: SqliteDb, ids: string[]): boolean {
+  const remove = db.transaction(() => {
+    let removed = false;
+    for (const id of ids) {
+      removed = deleteInstalledPlugin(db, id) || removed;
+    }
+    return removed;
+  });
+  return remove();
 }
 
 // Recursive copy with budget tracking. Symlinks anywhere in the tree fail
@@ -848,11 +926,19 @@ function isSafeBasename(name: string): boolean {
   return true;
 }
 
+function resolveInstallFolder(root: string, id: string): { ok: true; path: string } | { ok: false } {
+  const segments = id.split('/');
+  if (segments.length === 0 || segments.some((segment) => !SAFE_BASENAME.test(segment))) {
+    return { ok: false };
+  }
+  return { ok: true, path: path.join(root, ...segments) };
+}
+
 function buildResolveOptions(
-  base: Pick<ResolveOptions, 'folder' | 'folderId' | 'sourceKind' | 'source'>,
+  base: Partial<Pick<ResolveOptions, 'folder' | 'folderId' | 'sourceKind' | 'source'>>,
   opts: InstallOptions,
 ): ResolveOptions {
-  const resolveOptions: ResolveOptions = { ...base };
+  const resolveOptions: ResolveOptions = { ...base } as ResolveOptions;
   if (opts.sourceMarketplaceId) resolveOptions.sourceMarketplaceId = opts.sourceMarketplaceId;
   if (opts.sourceMarketplaceEntryName) resolveOptions.sourceMarketplaceEntryName = opts.sourceMarketplaceEntryName;
   if (opts.sourceMarketplaceEntryVersion) resolveOptions.sourceMarketplaceEntryVersion = opts.sourceMarketplaceEntryVersion;
@@ -869,6 +955,49 @@ function buildResolveOptions(
 
 function installedTrustFromMarketplace(trust: MarketplaceTrust): TrustTier {
   return trust === 'restricted' ? 'restricted' : 'trusted';
+}
+
+function persistBundleRecords(
+  db: SqliteDb,
+  bundle: InstalledPluginRecord,
+  namespace: string,
+  children: BundleChildRecord[],
+): void {
+  const replaceNamespace = db.transaction(() => {
+    for (const existing of listInstalledPlugins(db)) {
+      if (existing.id === namespace || existing.id.startsWith(`${namespace}/`)) {
+        deleteInstalledPlugin(db, existing.id);
+      }
+    }
+    upsertInstalledPlugin(db, bundle);
+    for (const child of children) {
+      upsertInstalledPlugin(db, child.record);
+    }
+  });
+  replaceNamespace();
+}
+
+function recordInstallEvent(opts: InstallOptions, record: InstalledPluginRecord, warnings: string[]): void {
+  // Plan §3.II1 / §3.JJ1 — emit 'plugin.installed' OR
+  // 'plugin.upgraded' (per opts.eventKind) so ops dashboards +
+  // `od plugin events tail` see the operation land in the in-
+  // memory ring buffer. Best-effort; recordPluginEvent never
+  // throws.
+  recordPluginEvent({
+    kind:     opts.eventKind === 'upgraded' ? 'plugin.upgraded' : 'plugin.installed',
+    pluginId: record.id,
+    details:  {
+      version:    record.version,
+      sourceKind: record.sourceKind,
+      source:     record.source,
+      sourceMarketplaceId: record.sourceMarketplaceId,
+      sourceMarketplaceEntryName: record.sourceMarketplaceEntryName,
+      sourceMarketplaceEntryVersion: record.sourceMarketplaceEntryVersion,
+      marketplaceTrust: record.marketplaceTrust,
+      trust:      record.trust,
+      warnings:   warnings.length,
+    },
+  });
 }
 
 export type { PluginSourceKind };
