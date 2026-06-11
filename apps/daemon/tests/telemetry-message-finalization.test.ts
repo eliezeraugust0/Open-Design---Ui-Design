@@ -4,7 +4,6 @@ import {
   FORM_ANSWERED_GENERIC_OVERRIDE,
   composeChatUserRequestForAgent,
   createFinalizedMessageTelemetryReporter,
-  shouldStartFreshAcpSessionForDefaultModel,
   normalizeAcpSessionModel,
   shouldBuildAcpFreshSessionPrompt,
   shouldResumeAcpSessionForModel,

@@ -2854,7 +2854,7 @@ export function normalizeAcpSessionModel(model) {
     : 'default';
 }
 
-export function shouldResumeAcpSessionForModel(storedModel, requestedModel, storedRequestedModel) {
+export function shouldResumeAcpSessionForModel(storedModel, requestedModel, storedRequestedModel = '') {
   if (typeof storedRequestedModel === 'string' && storedRequestedModel.trim()) {
     return normalizeAcpSessionModel(storedRequestedModel) === normalizeAcpSessionModel(requestedModel);
   }
@@ -2864,7 +2864,7 @@ export function shouldResumeAcpSessionForModel(storedModel, requestedModel, stor
   return storedModel.trim() === normalizeAcpSessionModel(requestedModel);
 }
 
-export function shouldStartFreshAcpSessionForDefaultModel(storedModel, requestedModel, storedRequestedModel) {
+export function shouldStartFreshAcpSessionForDefaultModel(storedModel, requestedModel, storedRequestedModel = '') {
   return !shouldResumeAcpSessionForModel(storedModel, requestedModel, storedRequestedModel);
 }
 
