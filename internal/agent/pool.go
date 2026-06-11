@@ -234,9 +234,9 @@ func (ma *ManagedAgent) executeTask(task *TaskAssignment) *TaskResult {
 func (ma *ManagedAgent) buildChatRequest(task *TaskAssignment) daemon.ChatRequest {
 	req := daemon.ChatRequest{
 		Message:    task.Prompt,
-		AgentId:    ma.Spec.ID,               // 指定实际使用的 Agent 类型
+		AgentId:    ma.Spec.Type,             // daemon 需要运行时 slug (claude-code/codex)，非团队标签 (designer/writer)
 		Skills:     ma.Spec.Skills,           // YAML 中配置的技能 ID
-		Designs:    ma.Spec.Designs,          // YAML 中配置的设计系统 ID
+		Designs:    firstOrEmpty(ma.Spec.Designs), // daemon 契约要求单个 string，发送第一个选中的设计系统
 		RunContext: ma.Spec.Type,             // Agent 运行时类型 (claude-code/codex/cursor...)
 		Stream:     true,
 	}
@@ -254,6 +254,14 @@ func (ma *ManagedAgent) buildChatRequest(task *TaskAssignment) daemon.ChatReques
 	}
 
 	return req
+}
+
+// firstOrEmpty 返回 slice 第一个元素或空字符串
+func firstOrEmpty(s []string) string {
+	if len(s) > 0 {
+		return s[0]
+	}
+	return ""
 }
 
 // saveArtifact 将 daemon 事件中的产物保存到工件存储
