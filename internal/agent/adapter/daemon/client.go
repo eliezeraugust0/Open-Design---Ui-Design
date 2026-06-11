@@ -93,7 +93,7 @@ type ChatRequest struct {
 	Message        string          `json:"message"`
 	AgentId        string          `json:"agentId"`              // 指定使用的 Agent 运行时 ID
 	Skills         []string        `json:"skillIds,omitempty"`   // daemon 接受的技能 ID 列表
-	Designs        []string        `json:"designSystemId,omitempty"` // 设计系统 ID
+	Designs        string          `json:"designSystemId,omitempty"` // daemon 契约: string | null，发送第一个选中项
 	Model          string          `json:"model,omitempty"`
 	RunContext     string          `json:"runContext,omitempty"` // 运行上下文（如 "web"/"cli"）
 	Context        json.RawMessage `json:"context,omitempty"`    // 继承上下文
