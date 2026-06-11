@@ -2854,15 +2854,18 @@ export function normalizeAcpSessionModel(model) {
     : 'default';
 }
 
-export function shouldResumeAcpSessionForModel(storedModel, requestedModel) {
+export function shouldResumeAcpSessionForModel(storedModel, requestedModel, storedRequestedModel) {
+  if (typeof storedRequestedModel === 'string' && storedRequestedModel.trim()) {
+    return normalizeAcpSessionModel(storedRequestedModel) === normalizeAcpSessionModel(requestedModel);
+  }
   if (typeof storedModel !== 'string' || storedModel.trim().length === 0) {
     return false;
   }
   return storedModel.trim() === normalizeAcpSessionModel(requestedModel);
 }
 
-export function shouldStartFreshAcpSessionForDefaultModel(storedModel, requestedModel) {
-  return !shouldResumeAcpSessionForModel(storedModel, requestedModel);
+export function shouldStartFreshAcpSessionForDefaultModel(storedModel, requestedModel, storedRequestedModel) {
+  return !shouldResumeAcpSessionForModel(storedModel, requestedModel, storedRequestedModel);
 }
 
 export function shouldBuildAcpFreshSessionPrompt(def, shouldSkipTranscript) {
@@ -7652,23 +7655,22 @@ export async function startServer({
       typeof agentId === 'string' && agentId
         ? { projectId, conversationId, agentId }
         : null;
-    const acpStoredSessionConfigId =
-      acpConversationSessionKey && def.streamFormat === 'acp-json-rpc'
-        ? getAcpConversationSessionRecord(RUNTIME_DATA_DIR, acpConversationSessionKey)?.modelConfigId
-        : null;
-    const acpStoredSession =
+    let acpStoredSession =
       def.streamFormat === 'acp-json-rpc' && acpConversationSessionKey
         ? getAcpConversationSessionRecord(RUNTIME_DATA_DIR, acpConversationSessionKey)
         : null;
+    let acpStoredSessionConfigId = acpStoredSession?.modelConfigId ?? null;
     const acpRequestedSessionModel = normalizeAcpSessionModel(model);
-    const acpResumeSessionId =
-      acpStoredSession &&
+    const resolveCompatibleAcpResumeSession = (record) =>
+      record &&
       !shouldStartFreshAcpSessionForDefaultModel(
-        acpStoredSession.model,
+        record.model,
         acpRequestedSessionModel,
+        record.requestedModel,
       )
-        ? acpStoredSession.sessionId
+        ? record.sessionId
         : null;
+    let acpResumeSessionId = resolveCompatibleAcpResumeSession(acpStoredSession);
     const agentSupportsSessionResume =
       def.resumesSessionViaCli === true || def.streamFormat === 'pi-rpc';
     const agentResumeCtx =
@@ -8893,13 +8895,29 @@ export async function startServer({
       acpResumeSessionId.trim().length > 0
     ) {
       acpSessionRunLockRelease = await acquireAcpSessionRunLock(
-        `${def.id}:${acpResumeSessionId}`,
+        acpConversationSessionKey
+          ? JSON.stringify([
+              def.id,
+              acpConversationSessionKey.projectId,
+              acpConversationSessionKey.conversationId,
+              acpConversationSessionKey.agentId,
+            ])
+          : `${def.id}:${acpResumeSessionId}`,
       );
       if (run.cancelRequested || design.runs.isTerminal(run.status)) {
         acpSessionRunLockRelease();
         revokeToolToken('child_exit');
         unregisterChatAgentEventSink();
         return;
+      }
+      if (acpConversationSessionKey) {
+        const latestAcpStoredSession = getAcpConversationSessionRecord(
+          RUNTIME_DATA_DIR,
+          acpConversationSessionKey,
+        );
+        acpStoredSession = latestAcpStoredSession;
+        acpStoredSessionConfigId = latestAcpStoredSession?.modelConfigId ?? null;
+        acpResumeSessionId = resolveCompatibleAcpResumeSession(latestAcpStoredSession);
       }
     }
 
@@ -9693,13 +9711,24 @@ export async function startServer({
         envFormat: def.acpMcpEnvFormat ?? 'array',
         resumeSessionId: acpResumeSessionId,
         onSessionId: acpConversationSessionKey
-          ? (sessionId, options) => setAcpConversationSession(
-              RUNTIME_DATA_DIR,
-              acpConversationSessionKey,
-              sessionId,
-              typeof options?.model === 'string' ? options.model : acpRequestedSessionModel,
-              options?.modelConfigId,
-            )
+          ? (sessionId, options) => {
+              const cachedModel =
+                typeof options?.model === 'string'
+                  ? normalizeAcpSessionModel(options.model)
+                  : acpRequestedSessionModel;
+              const requestedModelBinding =
+                acpRequestedSessionModel === 'default' || cachedModel === acpRequestedSessionModel
+                  ? acpRequestedSessionModel
+                  : cachedModel;
+              setAcpConversationSession(
+                RUNTIME_DATA_DIR,
+                acpConversationSessionKey,
+                sessionId,
+                cachedModel,
+                options?.modelConfigId,
+                requestedModelBinding,
+              );
+            }
           : undefined,
         sessionConfigId: acpStoredSessionConfigId,
         ...(def.id === 'amr' ? { modelUnavailableErrorCode: 'AMR_MODEL_UNAVAILABLE' } : {}),

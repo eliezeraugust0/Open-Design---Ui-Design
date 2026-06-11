@@ -5,6 +5,7 @@ export interface AcpSessionRecord {
   sessionId: string;
   model: string;
   modelConfigId: string;
+  requestedModel: string;
   updatedAt: number;
 }
 
@@ -51,10 +52,15 @@ function readMap(dataDir: string): AcpSessionMap {
         typeof record.modelConfigId === 'string' && record.modelConfigId.trim()
           ? record.modelConfigId.trim()
           : '';
+      const requestedModel =
+        typeof record.requestedModel === 'string' && record.requestedModel.trim()
+          ? record.requestedModel.trim()
+          : '';
       out[key] = {
         sessionId: record.sessionId,
         model,
         modelConfigId,
+        requestedModel,
         updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0,
       };
     }
@@ -91,6 +97,7 @@ export function setAcpConversationSession(
   sessionId: string,
   model = '',
   modelConfigId = '',
+  requestedModel = '',
 ): void {
   const id = mapKey(key);
   if (!id || !sessionId.trim()) return;
@@ -99,6 +106,7 @@ export function setAcpConversationSession(
     sessionId,
     model: model.trim(),
     modelConfigId: modelConfigId.trim(),
+    requestedModel: requestedModel.trim(),
     updatedAt: Date.now(),
   };
   writeMap(dataDir, map);
