@@ -2846,14 +2846,6 @@ export function shouldSkipTranscriptForAgent(def, acpResumeSessionId) {
   );
 }
 
-export function shouldStartFreshAcpSessionForDefaultModel(model) {
-  if (model === null || model === undefined) return true;
-  return typeof model === 'string' && (
-    model.trim().length === 0 ||
-    model.trim().toLowerCase() === 'default'
-  );
-}
-
 export function normalizeAcpSessionModel(model) {
   if (typeof model !== 'string') return 'default';
   const trimmed = model.trim();
@@ -2867,6 +2859,10 @@ export function shouldResumeAcpSessionForModel(storedModel, requestedModel) {
     return false;
   }
   return storedModel.trim() === normalizeAcpSessionModel(requestedModel);
+}
+
+export function shouldStartFreshAcpSessionForDefaultModel(storedModel, requestedModel) {
+  return !shouldResumeAcpSessionForModel(storedModel, requestedModel);
 }
 
 export function shouldBuildAcpFreshSessionPrompt(def, shouldSkipTranscript) {
@@ -7656,6 +7652,10 @@ export async function startServer({
       typeof agentId === 'string' && agentId
         ? { projectId, conversationId, agentId }
         : null;
+    const acpStoredSessionConfigId =
+      acpConversationSessionKey && def.streamFormat === 'acp-json-rpc'
+        ? getAcpConversationSessionRecord(RUNTIME_DATA_DIR, acpConversationSessionKey)?.modelConfigId
+        : null;
     const acpStoredSession =
       def.streamFormat === 'acp-json-rpc' && acpConversationSessionKey
         ? getAcpConversationSessionRecord(RUNTIME_DATA_DIR, acpConversationSessionKey)
@@ -7663,7 +7663,10 @@ export async function startServer({
     const acpRequestedSessionModel = normalizeAcpSessionModel(model);
     const acpResumeSessionId =
       acpStoredSession &&
-      shouldResumeAcpSessionForModel(acpStoredSession.model, acpRequestedSessionModel)
+      !shouldStartFreshAcpSessionForDefaultModel(
+        acpStoredSession.model,
+        acpRequestedSessionModel,
+      )
         ? acpStoredSession.sessionId
         : null;
     const agentSupportsSessionResume =
@@ -9690,13 +9693,15 @@ export async function startServer({
         envFormat: def.acpMcpEnvFormat ?? 'array',
         resumeSessionId: acpResumeSessionId,
         onSessionId: acpConversationSessionKey
-          ? (sessionId) => setAcpConversationSession(
+          ? (sessionId, options) => setAcpConversationSession(
               RUNTIME_DATA_DIR,
               acpConversationSessionKey,
               sessionId,
-              acpRequestedSessionModel,
+              typeof options?.model === 'string' ? options.model : acpRequestedSessionModel,
+              options?.modelConfigId,
             )
           : undefined,
+        sessionConfigId: acpStoredSessionConfigId,
         ...(def.id === 'amr' ? { modelUnavailableErrorCode: 'AMR_MODEL_UNAVAILABLE' } : {}),
         send: (event, data) => {
           if (event === 'agent') {

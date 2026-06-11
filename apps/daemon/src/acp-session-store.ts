@@ -4,6 +4,7 @@ import path from 'node:path';
 export interface AcpSessionRecord {
   sessionId: string;
   model: string;
+  modelConfigId: string;
   updatedAt: number;
 }
 
@@ -46,9 +47,14 @@ function readMap(dataDir: string): AcpSessionMap {
         typeof record.model === 'string' && record.model.trim()
           ? record.model.trim()
           : '';
+      const modelConfigId =
+        typeof record.modelConfigId === 'string' && record.modelConfigId.trim()
+          ? record.modelConfigId.trim()
+          : '';
       out[key] = {
         sessionId: record.sessionId,
         model,
+        modelConfigId,
         updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0,
       };
     }
@@ -84,10 +90,16 @@ export function setAcpConversationSession(
   key: AcpSessionKey,
   sessionId: string,
   model = '',
+  modelConfigId = '',
 ): void {
   const id = mapKey(key);
   if (!id || !sessionId.trim()) return;
   const map = readMap(dataDir);
-  map[id] = { sessionId, model: model.trim(), updatedAt: Date.now() };
+  map[id] = {
+    sessionId,
+    model: model.trim(),
+    modelConfigId: modelConfigId.trim(),
+    updatedAt: Date.now(),
+  };
   writeMap(dataDir, map);
 }

@@ -86,7 +86,8 @@ interface AttachAcpSessionOptions {
   // Passed through to buildAcpSessionNewParams — see AcpSessionOptions.
   envFormat?: 'array' | 'map';
   resumeSessionId?: string | null;
-  onSessionId?: (sessionId: string) => void;
+  onSessionId?: (sessionId: string, options?: { model: string; modelConfigId?: string }) => void;
+  sessionConfigId?: string | null;
   send: (event: string, payload: unknown) => void;
   clientName?: string;
   clientVersion?: string;
@@ -847,6 +848,7 @@ export function attachAcpSession({
   envFormat = 'array',
   resumeSessionId,
   onSessionId,
+  sessionConfigId,
   send,
   clientName = 'open-design',
   clientVersion = 'runtime-adapter',
@@ -870,7 +872,11 @@ export function attachAcpSession({
   let restoreMethods: Array<'session/load' | 'session/resume'> = [];
   let sessionId: string | null = null;
   let activeModel: string | null = null;
+  let storedModelConfigId: string | null = null;
   let modelConfigId: string | null = null;
+  const requestedModelConfigId = typeof sessionConfigId === 'string' && sessionConfigId.trim()
+    ? sessionConfigId.trim()
+    : null;
   let emittedThinkingStart = false;
   let emittedFirstTokenStatus = false;
   let emittedTextChunk = false;
@@ -1036,7 +1042,11 @@ export function attachAcpSession({
     if (!sessionId || sessionId === persistedSessionId) return;
     persistedSessionId = sessionId;
     try {
-      onSessionId?.(sessionId);
+      const cachedModel =
+        typeof activeModel === 'string' && activeModel.trim()
+          ? activeModel.trim()
+          : 'default';
+      onSessionId?.(sessionId, { model: cachedModel, modelConfigId: modelConfigId ?? '' });
     } catch (err) {
       console.warn('[acp] session cache persistence failed:', err);
     }
@@ -1130,7 +1140,8 @@ export function attachAcpSession({
       ? result.sessionId
       : restoredSession;
     const modelConfig = findModelConfigOption(result.configOptions);
-    modelConfigId = modelConfig?.configId ?? null;
+    modelConfigId = modelConfig?.configId ?? requestedModelConfigId ?? storedModelConfigId;
+    storedModelConfigId = modelConfigId;
     activeModel = currentModelFromSessionResult(result);
     if (sessionId && activeModel) {
       send('agent', { type: 'status', label: 'model', model: activeModel });

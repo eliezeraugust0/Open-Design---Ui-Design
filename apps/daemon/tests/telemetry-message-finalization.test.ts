@@ -4,6 +4,7 @@ import {
   FORM_ANSWERED_GENERIC_OVERRIDE,
   composeChatUserRequestForAgent,
   createFinalizedMessageTelemetryReporter,
+  shouldStartFreshAcpSessionForDefaultModel,
   normalizeAcpSessionModel,
   shouldBuildAcpFreshSessionPrompt,
   shouldResumeAcpSessionForModel,
@@ -277,6 +278,14 @@ describe('Langfuse message finalization gate', () => {
     expect(shouldResumeAcpSessionForModel('custom-model', 'custom-model')).toBe(true);
     expect(shouldResumeAcpSessionForModel('custom-model', 'default')).toBe(false);
     expect(shouldResumeAcpSessionForModel('', 'default')).toBe(false);
+  });
+
+  it('skips session resume when requested model differs from the cached model', () => {
+    expect(shouldStartFreshAcpSessionForDefaultModel('default', undefined)).toBe(false);
+    expect(shouldStartFreshAcpSessionForDefaultModel('default', 'default')).toBe(false);
+    expect(shouldStartFreshAcpSessionForDefaultModel('custom-model', 'custom-model')).toBe(false);
+    expect(shouldStartFreshAcpSessionForDefaultModel('custom-model', 'default')).toBe(true);
+    expect(shouldStartFreshAcpSessionForDefaultModel('default', 'custom-model')).toBe(true);
   });
 
   it('only builds the fresh-session fallback prompt for ACP transcript-skipping runs', () => {

@@ -18,12 +18,14 @@ test('ACP session store persists sessions per conversation agent key', () => {
     { projectId: 'project-1', conversationId: 'conversation-1', agentId: 'agent-a' },
     'session-a',
     'default',
+    'config-default',
   );
   setAcpConversationSession(
     dataDir,
     { projectId: 'project-1', conversationId: 'conversation-2', agentId: 'agent-a' },
     'session-b',
     'custom-model',
+    'config-custom',
   );
 
   assert.equal(
@@ -40,15 +42,16 @@ test('ACP session store persists sessions per conversation agent key', () => {
       conversationId: 'conversation-1',
       agentId: 'agent-a',
     }),
-    {
-      sessionId: 'session-a',
-      model: 'default',
-      updatedAt: getAcpConversationSessionRecord(dataDir, {
-        projectId: 'project-1',
-        conversationId: 'conversation-1',
-        agentId: 'agent-a',
-      })?.updatedAt,
-    },
+      {
+        sessionId: 'session-a',
+        model: 'default',
+        modelConfigId: 'config-default',
+        updatedAt: getAcpConversationSessionRecord(dataDir, {
+          projectId: 'project-1',
+          conversationId: 'conversation-1',
+          agentId: 'agent-a',
+        })?.updatedAt,
+      },
   );
   assert.equal(
     getAcpConversationSession(dataDir, {
