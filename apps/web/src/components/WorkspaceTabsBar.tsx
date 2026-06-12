@@ -919,8 +919,7 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
               key={tab.id}
               className={`workspace-tab${active ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${draggingTabId === tab.id ? ' is-dragging' : ''}${dragOverClass}`}
               data-workspace-tab-id={tab.id}
-              role="tab"
-              aria-selected={active}
+              role="presentation"
               aria-describedby={hoverPreview?.tabId === tab.id ? 'workspace-tab-preview' : undefined}
               draggable={!isPinned && state.tabs.length > 1}
               onDragStart={(event) => handleTabDragStart(tab.id, event)}
@@ -931,6 +930,9 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
               <button
                 type="button"
                 className="workspace-tab__main od-tooltip"
+                role="tab"
+                aria-selected={active}
+                aria-label={`${display.title}${display.meta ? `, ${display.meta}` : ''}`}
                 onClick={() => openTab(tab)}
                 title={display.title}
                 data-tooltip={display.title}
@@ -1007,7 +1009,7 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
                   <span>Open tabs</span>
                   <span>{state.tabs.length}</span>
                 </div>
-                <div className="workspace-tabs-list" role="listbox" aria-label="Open tabs">
+                <div className="workspace-tabs-list" role="list" aria-label="Open tabs">
                   {filteredTabs.length > 0 ? (
                     filteredTabs.map((display) => {
                       const active = display.id === state.activeTabId;
@@ -1015,8 +1017,9 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
                         <div
                           key={display.id}
                           className={`workspace-tabs-list__item${active ? ' is-active' : ''}`}
-                          role="option"
-                          aria-selected={active}
+                          role="listitem"
+                          aria-current={active ? 'true' : undefined}
+                          aria-label={`${display.title}${display.meta ? `, ${display.meta}` : ''}`}
                         >
                           <button
                             type="button"
