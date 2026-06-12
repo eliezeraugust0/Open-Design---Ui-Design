@@ -899,6 +899,18 @@ export function normalizeCommentAttachments(input) {
       // pagePosition, markKind, currentText — is the only anchor the agent
       // gets, so dropping the attachment here would silently strip the
       // user's targeting from the prompt.
+      const pagePosition = normalizeAttachmentPosition(raw.pagePosition);
+      if (selectionKind === 'visual' && !screenshotPath) {
+        // A screenshot-less visual mark is only actionable when it carries a
+        // concrete anchor: a positive-size pagePosition or a DOM selector.
+        // /api/runs accepts commentAttachments from any client, and
+        // normalizeAttachmentPosition() collapses missing/malformed positions
+        // to 0,0,0x0 — which identifies no region. Rendering such a payload
+        // would hard-scope the agent onto fields that point nowhere and steer
+        // it to edit an arbitrary part of the file, so drop it instead.
+        const hasUsablePosition = pagePosition.width > 0 && pagePosition.height > 0;
+        if (!hasUsablePosition && !selector) return null;
+      }
       const podMembers = selectionKind === 'pod' ? normalizeAttachmentPodMembers(raw.podMembers) : [];
       const memberCount =
         selectionKind === 'pod'
@@ -919,7 +931,7 @@ export function normalizeCommentAttachments(input) {
         label,
         comment,
         currentText: compactString(raw.currentText, 160),
-        pagePosition: normalizeAttachmentPosition(raw.pagePosition),
+        pagePosition,
         htmlHint: compactString(raw.htmlHint, 180),
         style: normalizeAnnotationStyle(raw.style),
         selectionKind,

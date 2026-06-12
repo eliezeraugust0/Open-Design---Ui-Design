@@ -615,6 +615,53 @@ describe('preview comment agent payload', () => {
 
     expect(normalized).toHaveLength(0);
   });
+
+  // PR #4105 QA: /api/runs accepts commentAttachments from any client, so a
+  // screenshot-less visual attachment with filePath/elementId but no usable
+  // anchor (pagePosition collapses to 0,0,0x0; no selector) must be dropped —
+  // rendering it would hard-scope the agent onto fields that identify no
+  // region, steering it to edit an arbitrary part of the file.
+  it('drops a screenshot-less visual annotation whose position is missing or zero-size', () => {
+    const normalized = normalizeCommentAttachments([
+      commentAttachment({
+        id: 'visual-no-anchor-1',
+        elementId: 'visual-mark-3',
+        selector: '',
+        selectionKind: 'visual',
+        markKind: 'stroke',
+        pagePosition: undefined,
+      }),
+      commentAttachment({
+        id: 'visual-no-anchor-2',
+        elementId: 'visual-mark-4',
+        selector: '',
+        selectionKind: 'visual',
+        markKind: 'stroke',
+        pagePosition: { x: 120, y: 40, width: 0, height: 0 },
+      }),
+    ]);
+
+    expect(normalized).toHaveLength(0);
+  });
+
+  it('keeps a screenshot-less visual annotation anchored by a selector alone', () => {
+    const normalized = normalizeCommentAttachments([
+      commentAttachment({
+        id: 'visual-selector-anchor',
+        elementId: 'visual-mark-5',
+        selector: '[data-od-id="chart"]',
+        selectionKind: 'visual',
+        markKind: 'stroke',
+        pagePosition: undefined,
+      }),
+    ]);
+
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0]).toMatchObject({
+      selectionKind: 'visual',
+      selector: '[data-od-id="chart"]',
+    });
+  });
 });
 
 function seededDb() {
