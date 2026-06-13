@@ -88,16 +88,14 @@ func (c *Client) ListDesignSystems(ctx context.Context) ([]DesignSystem, error) 
 }
 
 // ChatRequest daemon /api/chat 请求体
-// 对齐 daemon 协议字段：agentId、skillIds、designSystemId、runContext
+// 对齐 daemon 协议字段：agentId、skillIds、designSystemId
 type ChatRequest struct {
-	Message        string          `json:"message"`
-	AgentId        string          `json:"agentId"`              // 指定使用的 Agent 运行时 ID
-	Skills         []string        `json:"skillIds,omitempty"`   // daemon 接受的技能 ID 列表
-	Designs        string          `json:"designSystemId,omitempty"` // daemon 契约: string | null，发送第一个选中项
-	Model          string          `json:"model,omitempty"`
-	RunContext     string          `json:"runContext,omitempty"` // 运行上下文（如 "web"/"cli"）
-	Context        json.RawMessage `json:"context,omitempty"`    // 继承上下文
-	Stream         bool            `json:"stream"`
+	Message string   `json:"message"`
+	AgentId string   `json:"agentId"`                  // 指定使用的 Agent 运行时 ID
+	Skills  []string `json:"skillIds,omitempty"`       // daemon 接受的技能 ID 列表
+	Designs string   `json:"designSystemId,omitempty"` // daemon 契约: string | null，发送第一个选中项
+	Model   string   `json:"model,omitempty"`
+	Stream  bool     `json:"stream"`
 }
 
 // ChatEvent daemon SSE chat 流中的事件

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -230,30 +231,54 @@ func (ma *ManagedAgent) executeTask(task *TaskAssignment) *TaskResult {
 }
 
 // buildChatRequest 构建 daemon chat 请求
-// 对齐 daemon 协议：填充 agentId、skillIds、designSystemId、runContext
+// 对齐 daemon 协议：填充 agentId、skillIds、designSystemId
+// 继承上下文通过 prompt 文本显式注入，因为 daemon 的 RunContextSelection 契约
+// 只支持 skillIds/pluginIds/mcpServerIds/connectorIds/workspaceItems，
+// 自定义的 {parent, artifact_ids, memory} 负载会在规范化阶段被丢弃。
 func (ma *ManagedAgent) buildChatRequest(task *TaskAssignment) daemon.ChatRequest {
-	req := daemon.ChatRequest{
-		Message:    task.Prompt,
-		AgentId:    ma.Spec.Type,             // daemon 需要运行时 slug (claude-code/codex)，非团队标签 (designer/writer)
-		Skills:     ma.Spec.Skills,           // YAML 中配置的技能 ID
+	message := task.Prompt
+
+	// 将继承上下文注入到 prompt 中（daemon 支持的传递方式）
+	if task.Context != nil && len(task.Context.ArtifactIDs) > 0 {
+		message = buildInheritancePrompt(task.Prompt, task.Context)
+	}
+
+	return daemon.ChatRequest{
+		Message:    message,
+		AgentId:    ma.Spec.Type,                  // daemon 需要运行时 slug (claude-code/codex)，非团队标签 (designer/writer)
+		Skills:     ma.Spec.Skills,                // YAML 中配置的技能 ID
 		Designs:    firstOrEmpty(ma.Spec.Designs), // daemon 契约要求单个 string，发送第一个选中的设计系统
-		RunContext: ma.Spec.Type,             // Agent 运行时类型 (claude-code/codex/cursor...)
 		Stream:     true,
 	}
+}
 
-	// 注入继承上下文
-	if task.Context != nil && len(task.Context.ArtifactIDs) > 0 {
-		ctxMap := map[string]any{
-			"parent":       task.Context.AgentID,
-			"artifact_ids": task.Context.ArtifactIDs,
-			"memory":       task.Context.Memory,
-		}
-		if data, err := json.Marshal(ctxMap); err == nil {
-			req.Context = json.RawMessage(data)
+// buildInheritancePrompt 将继承上下文信息注入到 prompt 文本中
+// 格式化为系统提示让子 Agent 了解它继承的父 Agent 工件和共享记忆
+func buildInheritancePrompt(originalPrompt string, ctx *ContextSnapshot) string {
+	var b strings.Builder
+	b.WriteString("[Inheritance context from parent agent]\n")
+	b.WriteString(fmt.Sprintf("Parent agent: %s\n", ctx.AgentID))
+	if ctx.ParentTask != "" {
+		b.WriteString(fmt.Sprintf("Parent task: %s\n", ctx.ParentTask))
+	}
+	if len(ctx.ArtifactIDs) > 0 {
+		b.WriteString(fmt.Sprintf("Inherited artifacts: %s\n", strings.Join(ctx.ArtifactIDs, ", ")))
+	}
+	if len(ctx.Memory) > 0 {
+		b.WriteString("Shared memory:\n")
+		for k, v := range ctx.Memory {
+			b.WriteString(fmt.Sprintf("  %s: %v\n", k, v))
 		}
 	}
-
-	return req
+	if len(ctx.Skills) > 0 {
+		b.WriteString(fmt.Sprintf("Inherited skills: %s\n", strings.Join(ctx.Skills, ", ")))
+	}
+	if len(ctx.Designs) > 0 {
+		b.WriteString(fmt.Sprintf("Inherited design systems: %s\n", strings.Join(ctx.Designs, ", ")))
+	}
+	b.WriteString("\n---\n\n")
+	b.WriteString(originalPrompt)
+	return b.String()
 }
 
 // firstOrEmpty 返回 slice 第一个元素或空字符串

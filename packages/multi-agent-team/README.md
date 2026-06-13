@@ -20,12 +20,6 @@ Open Design 当前是**单 Agent 驱动设计**的工作流（`SKILL.md → daem
 
 ## 快速开始
 
-### 安装
-
-```bash
-go install github.com/nexu-io/open-design/packages/multi-agent-team/cmd/odteam@latest
-```
-
 ### 启动 Open Design daemon
 
 ```bash
@@ -57,11 +51,13 @@ team:
       designs: [minimal-light]
 ```
 
-### 运行
+### 使用模块
 
-```bash
-odteam -config team.yaml -task "设计一个 SaaS 产品落地页，包含 hero、定价表、FAQ"
+```go
+import "github.com/nexu-io/open-design/packages/multi-agent-team/internal/agent"
 ```
+
+通过 Programmatic API 集成到你的 Go 应用或 OpenDesign 插件中。
 
 ## 五种协作模式
 
@@ -138,31 +134,17 @@ Pipeline 阶段串行执行，阶段内多个 Agent 可并行工作（如调研�
 
 ```
 packages/multi-agent-team/
-├── cmd/odteam/main.go              # CLI 入口
-├── pkg/protocol/
-│   ├── message.go                  # 核心类型定义
-│   └── artifact.go                 # 文件工件存储
+├── go.mod
+├── go.sum
+├── Makefile
+├── README.md
 ├── internal/
 │   ├── agent/
 │   │   ├── pool.go                 # Agent 池 + daemon 调用
 │   │   └── adapter/
-│   │       ├── adapter.go          # 适配器接口
-│   │       ├── claude.go           # Claude Code 适配
-│   │       ├── opendesign.go       # OpenDesign CLI 适配
 │   │       └── daemon/client.go    # daemon REST + SSE 客户端
-│   ├── bus/bus.go                  # 发布订阅通信总线
-│   ├── config/                     # YAML 配置解析 + 校验
-│   ├── scheduler/
-│   │   ├── scheduler.go            # 调度器接口 + 工厂
-│   │   ├── parallel.go             # 并行调度（拓扑分层）
-│   │   ├── serial.go               # 串行管线调度
-│   │   ├── genetic.go              # 遗传进化调度
-│   │   └── inheritance.go          # 继承链调度
-│   ├── coordinator/
-│   │   └── coordinator.go          # 团队协调器 + 任务拆分
-│   ├── context/context.go          # 上下文管理器（继承/合并/同步）
-│   ├── events/emitter.go           # 事件驱动 + 历史重放
-│   └── store/history.go            # SQLite 历史存储
+│   └── scheduler/
+│       └── inheritance.go          # 继承链调度
 └── examples/
     ├── team-parallel.yaml
     ├── team-serial.yaml
@@ -211,9 +193,9 @@ pipeline:
 ## 验证
 
 ```bash
-go build ./...
-go test -count=1 -race ./...
-go vet ./...
+cd packages/multi-agent-team
+make build
+make test
 ```
 
 ## 许可证
