@@ -920,7 +920,6 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
               className={`workspace-tab${active ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${draggingTabId === tab.id ? ' is-dragging' : ''}${dragOverClass}`}
               data-workspace-tab-id={tab.id}
               role="presentation"
-              aria-describedby={hoverPreview?.tabId === tab.id ? 'workspace-tab-preview' : undefined}
               draggable={!isPinned && state.tabs.length > 1}
               onDragStart={(event) => handleTabDragStart(tab.id, event)}
               onDragEnd={handleTabDragEnd}
@@ -932,6 +931,7 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
                 className="workspace-tab__main od-tooltip"
                 role="tab"
                 aria-selected={active}
+                aria-describedby={hoverPreview?.tabId === tab.id ? 'workspace-tab-preview' : undefined}
                 aria-label={`${display.title}${display.meta ? `, ${display.meta}` : ''}`}
                 onClick={() => openTab(tab)}
                 title={display.title}
@@ -954,6 +954,8 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
                   data-tooltip={t('common.close')}
                   data-tooltip-placement="bottom"
                   onClick={() => closeTab(tab.id)}
+                  aria-hidden="true"
+                  tabIndex={-1}
                 >
                   <Icon name="close" size={10} />
                 </button>

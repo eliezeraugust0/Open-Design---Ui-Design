@@ -3,6 +3,20 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+if (typeof window !== 'undefined' && !window.localStorage) {
+  let store: Record<string, string> = {};
+  Object.defineProperty(window, 'localStorage', {
+    value: {
+      clear: () => { store = {}; },
+      getItem: (key: string) => store[key] || null,
+      setItem: (key: string, value: string) => { store[key] = String(value); },
+      removeItem: (key: string) => { delete store[key]; },
+    },
+    writable: true,
+  });
+}
+
+
 import {
   openWorkspaceTab,
   WorkspaceTabsBar,
@@ -82,21 +96,28 @@ function createDataTransfer(): DataTransfer {
 }
 
 function mockTabRect(element: HTMLElement, left: number, width = 100) {
+  const rect = {
+    x: left,
+    y: 0,
+    left,
+    right: left + width,
+    top: 0,
+    bottom: 32,
+    width,
+    height: 32,
+    toJSON: () => ({}),
+  } as DOMRect;
   Object.defineProperty(element, 'getBoundingClientRect', {
     configurable: true,
-    value: () =>
-      ({
-        x: left,
-        y: 0,
-        left,
-        right: left + width,
-        top: 0,
-        bottom: 32,
-        width,
-        height: 32,
-        toJSON: () => ({}),
-      }) as DOMRect,
+    value: () => rect,
   });
+  const wrapper = element.closest('[data-workspace-tab-id]');
+  if (wrapper && wrapper !== element) {
+    Object.defineProperty(wrapper, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => rect,
+    });
+  }
 }
 
 function dispatchDragEvent(
