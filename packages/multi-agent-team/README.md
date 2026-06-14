@@ -138,13 +138,21 @@ packages/multi-agent-team/
 ├── go.sum
 ├── Makefile
 ├── README.md
+├── pkg/
+│   └── protocol/
+│       └── types.go              # 核心类型：Artifact, Message, AgentRuntime 等
 ├── internal/
 │   ├── agent/
-│   │   ├── pool.go                 # Agent 池 + daemon 调用
+│   │   ├── pool.go               # Agent 池 + daemon 调用 + 继承上下文构建
 │   │   └── adapter/
-│   │       └── daemon/client.go    # daemon REST + SSE 客户端
+│   │       └── daemon/client.go  # daemon REST + SSE 客户端
+│   ├── bus/
+│   │   └── bus.go                # 发布订阅通信总线
+│   ├── config/
+│   │   └── config.go             # YAML 团队配置解析与校验
 │   └── scheduler/
-│       └── inheritance.go          # 继承链调度
+│       ├── types.go              # Task, TaskResult, ExecutionPlan
+│       └── inheritance.go        # 继承链调度
 └── examples/
     ├── team-parallel.yaml
     ├── team-serial.yaml

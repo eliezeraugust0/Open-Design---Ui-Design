@@ -109,12 +109,10 @@ func (s *InheritanceScheduler) executeNode(ctx context.Context, node *treeNode, 
 	}
 
 	if parentResult != nil {
-		// 继承父节点的工件
+		// 继承父节点的完整工件（含路径、类型等可操作信息）
 		inheritCtx.ParentTask = parentResult.TaskID
 		inheritCtx.AgentID = parentResult.AgentID
-		for _, a := range parentResult.Artifacts {
-			inheritCtx.ArtifactIDs = append(inheritCtx.ArtifactIDs, a.ID)
-		}
+		inheritCtx.Artifacts = append(inheritCtx.Artifacts, parentResult.Artifacts...)
 		// 传递继承深度信息（安全访问，防止空 Artifacts 导致 panic）
 		inheritCtx.Memory["inheritance_depth"] = 1
 		if len(parentResult.Artifacts) > 0 {

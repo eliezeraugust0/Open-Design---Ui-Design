@@ -71,12 +71,12 @@ type TaskMetrics struct {
 
 // ContextSnapshot 上下文快照（用于继承）
 type ContextSnapshot struct {
-	AgentID     string
-	ParentTask  string
-	Skills      []string
-	Designs     []string
-	Memory      map[string]any // 共享记忆
-	ArtifactIDs []string
+	AgentID    string
+	ParentTask string
+	Skills     []string
+	Designs    []string
+	Memory     map[string]any        // 共享记忆（含 inheritance_depth 等）
+	Artifacts  []*protocol.Artifact  // 父任务产出的完整工件（含路径、类型）
 }
 
 // NewPool 创建 Agent 池，连接 OpenDesign daemon
@@ -239,7 +239,7 @@ func (ma *ManagedAgent) buildChatRequest(task *TaskAssignment) daemon.ChatReques
 	message := task.Prompt
 
 	// 将继承上下文注入到 prompt 中（daemon 支持的传递方式）
-	if task.Context != nil && len(task.Context.ArtifactIDs) > 0 {
+	if task.Context != nil && len(task.Context.Artifacts) > 0 {
 		message = buildInheritancePrompt(task.Prompt, task.Context)
 	}
 
@@ -253,7 +253,8 @@ func (ma *ManagedAgent) buildChatRequest(task *TaskAssignment) daemon.ChatReques
 }
 
 // buildInheritancePrompt 将继承上下文信息注入到 prompt 文本中
-// 格式化为系统提示让子 Agent 了解它继承的父 Agent 工件和共享记忆
+// 包含父 Agent 产出的工件路径、类型等可操作信息，让子 Agent 能够
+// 实际访问和利用父任务的产出文件。
 func buildInheritancePrompt(originalPrompt string, ctx *ContextSnapshot) string {
 	var b strings.Builder
 	b.WriteString("[Inheritance context from parent agent]\n")
@@ -261,8 +262,18 @@ func buildInheritancePrompt(originalPrompt string, ctx *ContextSnapshot) string 
 	if ctx.ParentTask != "" {
 		b.WriteString(fmt.Sprintf("Parent task: %s\n", ctx.ParentTask))
 	}
-	if len(ctx.ArtifactIDs) > 0 {
-		b.WriteString(fmt.Sprintf("Inherited artifacts: %s\n", strings.Join(ctx.ArtifactIDs, ", ")))
+	if len(ctx.Artifacts) > 0 {
+		b.WriteString(fmt.Sprintf("Inherited %d artifact(s) from parent:\n", len(ctx.Artifacts)))
+		for i, a := range ctx.Artifacts {
+			b.WriteString(fmt.Sprintf("  %d. %s\n", i+1, a.Name))
+			b.WriteString(fmt.Sprintf("     ID:   %s\n", a.ID))
+			b.WriteString(fmt.Sprintf("     Type: %s\n", a.Type))
+			b.WriteString(fmt.Sprintf("     Path: %s\n", a.Path))
+			if a.Size > 0 {
+				b.WriteString(fmt.Sprintf("     Size: %d bytes\n", a.Size))
+			}
+		}
+		b.WriteString("\nUse the artifact paths above to read and reference the parent's output files.\n")
 	}
 	if len(ctx.Memory) > 0 {
 		b.WriteString("Shared memory:\n")
