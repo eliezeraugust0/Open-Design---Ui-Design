@@ -1439,6 +1439,151 @@ describe('FileViewer SVG artifacts', () => {
     });
   });
 
+  it('keeps deck page navigation available while Mark mode captures preview gestures', () => {
+    const file = baseFile({
+      name: 'deck.html',
+      path: 'deck.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Deck',
+        entry: 'deck.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+
+    render(
+      <FileViewer
+        projectId="project-1"
+        projectKind="prototype"
+        file={file}
+        isDeck
+        liveHtml={'<html><body><section class="slide">one</section><section class="slide">two</section></body></html>'}
+      />,
+    );
+
+    const frame = screen.getByTestId('artifact-preview-frame') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    Object.defineProperty(frame, 'contentWindow', {
+      configurable: true,
+      value: { postMessage },
+    });
+
+    fireEvent.click(screen.getByTestId('draw-overlay-toggle'));
+    const markCanvas = document.querySelector('canvas');
+    expect(markCanvas).toBeTruthy();
+
+    fireEvent.wheel(markCanvas!, { deltaY: 120 });
+
+    expect(postMessage).toHaveBeenCalledWith({ type: 'od:slide', action: 'next' }, '*');
+  });
+
+  it('sends deck keyboard navigation to the active preview frame after Mark mode opens', () => {
+    const file = baseFile({
+      name: 'deck.html',
+      path: 'deck.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Deck',
+        entry: 'deck.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+
+    render(
+      <FileViewer
+        projectId="project-1"
+        projectKind="prototype"
+        file={file}
+        isDeck
+        liveHtml={'<html><body><section class="slide">one</section><section class="slide">two</section></body></html>'}
+      />,
+    );
+
+    const inactiveUrlFrame = screen.getByTestId('artifact-preview-frame-url-load') as HTMLIFrameElement;
+    const activeFrame = screen.getByTestId('artifact-preview-frame') as HTMLIFrameElement;
+    const inactivePostMessage = vi.fn();
+    const activePostMessage = vi.fn();
+    Object.defineProperty(inactiveUrlFrame, 'contentWindow', {
+      configurable: true,
+      value: { postMessage: inactivePostMessage },
+    });
+    Object.defineProperty(activeFrame, 'contentWindow', {
+      configurable: true,
+      value: { postMessage: activePostMessage },
+    });
+
+    fireEvent.click(screen.getByTestId('draw-overlay-toggle'));
+    expect(screen.getByTestId('artifact-preview-frame')).toBe(activeFrame);
+
+    fireEvent.keyDown(window, { key: 'PageDown' });
+
+    expect(activePostMessage).toHaveBeenCalledWith({ type: 'od:slide', action: 'next' }, '*');
+    expect(inactivePostMessage).not.toHaveBeenCalledWith({ type: 'od:slide', action: 'next' }, '*');
+  });
+
+  it('falls back to preview scrolling at deck boundaries while Mark mode is open', async () => {
+    const file = baseFile({
+      name: 'deck.html',
+      path: 'deck.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Deck',
+        entry: 'deck.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+
+    render(
+      <FileViewer
+        projectId="project-1"
+        projectKind="prototype"
+        file={file}
+        isDeck
+        liveHtml={'<html><body><section class="slide">one</section><section class="slide">two</section></body></html>'}
+      />,
+    );
+
+    const frame = screen.getByTestId('artifact-preview-frame') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const frameWindow = { postMessage };
+    Object.defineProperty(frame, 'contentWindow', {
+      configurable: true,
+      value: frameWindow,
+    });
+
+    const slideStateEvent = new MessageEvent('message', {
+      data: { type: 'od:slide-state', active: 0, count: 2 },
+    });
+    Object.defineProperty(slideStateEvent, 'source', {
+      configurable: true,
+      value: frameWindow,
+    });
+    window.dispatchEvent(slideStateEvent);
+
+    fireEvent.click(screen.getByTestId('draw-overlay-toggle'));
+    const markCanvas = document.querySelector('canvas');
+    expect(markCanvas).toBeTruthy();
+
+    fireEvent.wheel(markCanvas!, { deltaY: -120 });
+
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith({ type: 'od:preview-scroll-by', left: 0, top: -120 }, '*');
+    });
+    expect(postMessage).not.toHaveBeenCalledWith({ type: 'od:slide', action: 'prev' }, '*');
+  });
+
   it('shows Cloudflare Pages as a deploy action without requiring a project name input', async () => {
     const file = baseFile({
       name: 'index.html',
