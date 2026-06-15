@@ -39,6 +39,9 @@ import {
   CLOUDFLARE_PAGES_PROVIDER_ID,
   createSocialSharePayload,
   DEFAULT_DEPLOY_PROVIDER_ID,
+  NETLIFY_PROVIDER_ID,
+  RENDER_PROVIDER_ID,
+  RAILWAY_PROVIDER_ID,
   deployProjectFile,
   fetchCloudflarePagesZones,
   fetchDeployConfig,
@@ -191,17 +194,44 @@ const IMAGE_EXPORT_FORMAT_OPTIONS: Array<{
 ];
 type DeployProviderOption = {
   id: WebDeployProviderId;
-  labelKey: 'fileViewer.vercelProvider' | 'fileViewer.cloudflarePagesProvider';
+  labelKey:
+    | 'fileViewer.vercelProvider'
+    | 'fileViewer.cloudflarePagesProvider'
+    | 'fileViewer.netlifyProvider'
+    | 'fileViewer.renderProvider'
+    | 'fileViewer.railwayProvider';
   tokenLink: string;
-  tokenLinkKey: 'fileViewer.vercelTokenGetLink' | 'fileViewer.cloudflareApiTokenGetLink';
+  tokenLinkKey:
+    | 'fileViewer.vercelTokenGetLink'
+    | 'fileViewer.cloudflareApiTokenGetLink'
+    | 'fileViewer.netlifyTokenGetLink'
+    | 'fileViewer.renderTokenGetLink'
+    | 'fileViewer.railwayTokenGetLink';
   tokenPlaceholderKey:
     | 'fileViewer.vercelTokenPlaceholder'
-    | 'fileViewer.cloudflareApiTokenPlaceholder';
-  tokenReuseHintKey: 'fileViewer.vercelTokenReuseHint' | 'fileViewer.cloudflareApiTokenReuseHint';
-  tokenRequiredKey: 'fileViewer.vercelTokenRequired' | 'fileViewer.cloudflareApiTokenRequired';
+    | 'fileViewer.cloudflareApiTokenPlaceholder'
+    | 'fileViewer.netlifyTokenPlaceholder'
+    | 'fileViewer.renderTokenPlaceholder'
+    | 'fileViewer.railwayTokenPlaceholder';
+  tokenReuseHintKey:
+    | 'fileViewer.vercelTokenReuseHint'
+    | 'fileViewer.cloudflareApiTokenReuseHint'
+    | 'fileViewer.netlifyTokenReuseHint'
+    | 'fileViewer.renderTokenReuseHint'
+    | 'fileViewer.railwayTokenReuseHint';
+  tokenRequiredKey:
+    | 'fileViewer.vercelTokenRequired'
+    | 'fileViewer.cloudflareApiTokenRequired'
+    | 'fileViewer.netlifyTokenRequired'
+    | 'fileViewer.renderTokenRequired'
+    | 'fileViewer.railwayTokenRequired';
+  previewHintKey?: 'fileViewer.vercelPreviewOnly' | 'fileViewer.cloudflarePagesPreviewHint' | 'fileViewer.netlifyPreviewOnly';
   tokenLabelKey:
     | 'fileViewer.vercelToken'
-    | 'fileViewer.cloudflareApiToken';
+    | 'fileViewer.cloudflareApiToken'
+    | 'fileViewer.netlifyToken'
+    | 'fileViewer.renderToken'
+    | 'fileViewer.railwayToken';
   accountIdLabelKey?: 'fileViewer.cloudflareAccountId';
   accountIdHintKey?: 'fileViewer.cloudflareAccountIdHint';
 };
@@ -332,6 +362,37 @@ const DEPLOY_PROVIDER_OPTIONS: DeployProviderOption[] = [
     tokenLabelKey: 'fileViewer.cloudflareApiToken',
     accountIdLabelKey: 'fileViewer.cloudflareAccountId',
     accountIdHintKey: 'fileViewer.cloudflareAccountIdHint',
+  },
+  {
+    id: NETLIFY_PROVIDER_ID,
+    labelKey: 'fileViewer.netlifyProvider',
+    tokenLink: 'https://app.netlify.com/user/applications/personal',
+    tokenLinkKey: 'fileViewer.netlifyTokenGetLink',
+    tokenPlaceholderKey: 'fileViewer.netlifyTokenPlaceholder',
+    tokenReuseHintKey: 'fileViewer.netlifyTokenReuseHint',
+    tokenRequiredKey: 'fileViewer.netlifyTokenRequired',
+    previewHintKey: 'fileViewer.netlifyPreviewOnly',
+    tokenLabelKey: 'fileViewer.netlifyToken',
+  },
+  {
+    id: RENDER_PROVIDER_ID,
+    labelKey: 'fileViewer.renderProvider',
+    tokenLink: 'https://dashboard.render.com/u/settings#api-keys',
+    tokenLinkKey: 'fileViewer.renderTokenGetLink',
+    tokenPlaceholderKey: 'fileViewer.renderTokenPlaceholder',
+    tokenReuseHintKey: 'fileViewer.renderTokenReuseHint',
+    tokenRequiredKey: 'fileViewer.renderTokenRequired',
+    tokenLabelKey: 'fileViewer.renderToken',
+  },
+  {
+    id: RAILWAY_PROVIDER_ID,
+    labelKey: 'fileViewer.railwayProvider',
+    tokenLink: 'https://railway.com/account/tokens',
+    tokenLinkKey: 'fileViewer.railwayTokenGetLink',
+    tokenPlaceholderKey: 'fileViewer.railwayTokenPlaceholder',
+    tokenReuseHintKey: 'fileViewer.railwayTokenReuseHint',
+    tokenRequiredKey: 'fileViewer.railwayTokenRequired',
+    tokenLabelKey: 'fileViewer.railwayToken',
   },
 ];
 
@@ -4472,7 +4533,12 @@ function HtmlViewer({
       | 'markdown'
       | 'template'
       | 'share_link'
-      | 'share_page',
+      | 'share_page'
+      | 'vercel'
+      | 'cloudflare_pages'
+      | 'netlify'
+      | 'render'
+      | 'railway',
     fn: () => Promise<unknown> | unknown,
   ) => {
     const requestId = analytics.newRequestId();
@@ -4664,9 +4730,18 @@ function HtmlViewer({
   const [deployError, setDeployError] = useState<string | null>(null);
   const [deployResult, setDeployResult] = useState<WebDeployProjectFileResponse | null>(null);
   const [copiedDeployLink, setCopiedDeployLink] = useState<string | null>(null);
+  const [activeShareProviderId, setActiveShareProviderId] = useState<WebDeployProviderId | null>(null);
+  const [activeSocialShareProviderId, setActiveSocialShareProviderId] = useState<WebDeployProviderId | null>(null);
+  const [socialShareModalOpen, setSocialShareModalOpen] = useState(false);
+  const closeSocialShareModal = useCallback(() => {
+    setSocialShareModalOpen(false);
+  }, []);
   const [deployProviderId, setDeployProviderId] = useState<WebDeployProviderId>(DEFAULT_DEPLOY_PROVIDER_ID);
   const [projectSocialShare, setProjectSocialShare] = useState<SocialShareResponse | null>(null);
   const [deployToken, setDeployToken] = useState('');
+  const [renderGithubToken, setRenderGithubToken] = useState('');
+  const [showDeployToken, setShowDeployToken] = useState(false);
+  const [showGithubToken, setShowGithubToken] = useState(false);
   const [teamId, setTeamId] = useState('');
   const [teamSlug, setTeamSlug] = useState('');
   const [cloudflareAccountId, setCloudflareAccountId] = useState('');
@@ -5050,6 +5125,7 @@ function HtmlViewer({
     setDeployProviderId(providerId);
     setDeployConfig(matchingConfig);
     setDeployToken(matchingConfig?.tokenMask || '');
+    setRenderGithubToken(matchingConfig?.githubTokenMask || '');
     setTeamId(matchingConfig?.teamId || '');
     setTeamSlug(matchingConfig?.teamSlug || '');
     setCloudflareAccountId(matchingConfig?.accountId || '');
@@ -5081,6 +5157,13 @@ function HtmlViewer({
         cloudflarePages: cloudflareConfigHintsFromForm(),
       };
     }
+    if (providerId === NETLIFY_PROVIDER_ID || providerId === RENDER_PROVIDER_ID || providerId === RAILWAY_PROVIDER_ID) {
+      return {
+        providerId,
+        token,
+        githubToken: renderGithubToken.trim(),
+      };
+    }
     return {
       providerId,
       token,
@@ -5094,7 +5177,6 @@ function HtmlViewer({
     options?: { fallbackToExisting?: boolean },
   ) {
     const requestSeq = ++deployProviderLoadSeqRef.current;
-    setDeployProviderId(providerId);
     const deployments = await fetchProjectDeployments(projectId);
     const nextDeploymentsByProvider = deploymentMapForCurrentFile(deployments);
     const exactDeployment = nextDeploymentsByProvider[providerId] ?? null;
@@ -5102,17 +5184,17 @@ function HtmlViewer({
       ? Object.values(nextDeploymentsByProvider)[0] ?? null
       : null;
     const currentDeployment = exactDeployment ?? fallbackDeployment;
-    // Use the explicit providerId for config/form so a fallback deployment from
-    // another provider only fills the existing-URL display, never the form/credentials.
-    const config = await fetchDeployConfig(providerId);
+    const activeProviderId = currentDeployment ? currentDeployment.providerId : providerId;
+    setDeployProviderId(activeProviderId);
+    const config = await fetchDeployConfig(activeProviderId);
     if (requestSeq !== deployProviderLoadSeqRef.current) {
       return { config: null, currentDeployment: null };
     }
-    syncDeployFormFromConfig(providerId, config);
+    syncDeployFormFromConfig(activeProviderId, config);
     setDeploymentsByProvider(nextDeploymentsByProvider);
     setDeployment(currentDeployment ?? null);
     setDeployResult(currentDeployment ?? null);
-    if (providerId === CLOUDFLARE_PAGES_PROVIDER_ID && config?.configured) {
+    if (activeProviderId === CLOUDFLARE_PAGES_PROVIDER_ID && config?.configured) {
       void loadCloudflareZones(config, { requestSeq });
     }
     return { config, currentDeployment };
@@ -6867,6 +6949,7 @@ function HtmlViewer({
   async function openDeployModal(
     nextProviderId: WebDeployProviderId = deployProviderId,
     intent: 'deploy' | 'social-share' = 'deploy',
+    options?: { fallbackToExisting?: boolean },
   ) {
     setDeployMenuOpen(false);
     setDeployModalOpen(true);
@@ -6875,10 +6958,11 @@ function HtmlViewer({
     setDeployActionToast(null);
     setCopiedDeployLink(null);
     setDeployPhase('idle');
-    await loadDeployProvider(nextProviderId, { fallbackToExisting: true });
+    await loadDeployProvider(nextProviderId, options);
   }
 
   async function openSocialShareFlow() {
+    setDeployMenuOpen(false);
     const providerWithDeployment = DEPLOY_PROVIDER_OPTIONS.find(
       (option) => deploymentsByProvider[option.id]?.url?.trim(),
     )?.id;
@@ -6892,7 +6976,8 @@ function HtmlViewer({
     await loadDeployProvider(nextProviderId);
   }
 
-  async function saveDeployConfig() {
+  async function saveDeployConfig(options?: { isDeploying?: boolean }) {
+    const isDeploying = options?.isDeploying ?? false;
     setSavingDeployConfig(true);
     setDeployError(null);
     setDeployActionToast(null);
@@ -6905,6 +6990,23 @@ function HtmlViewer({
         }
         if (!cloudflareAccountId.trim()) {
           throw new Error(t('fileViewer.cloudflareAccountIdRequired'));
+        }
+      }
+      if (deployProviderId === NETLIFY_PROVIDER_ID || deployProviderId === RENDER_PROVIDER_ID || deployProviderId === RAILWAY_PROVIDER_ID) {
+        const isRender = deployProviderId === RENDER_PROVIDER_ID;
+        const isNetlify = deployProviderId === NETLIFY_PROVIDER_ID;
+        const requiredTokenKey = isRender ? 'fileViewer.renderTokenRequired' : isNetlify ? 'fileViewer.netlifyTokenRequired' : 'fileViewer.railwayTokenRequired';
+        if (isDeploying) {
+          if (!deployToken.trim()) {
+            throw new Error(t(requiredTokenKey));
+          }
+          if (!renderGithubToken.trim()) {
+            throw new Error(t('fileViewer.githubPatTokenRequired'));
+          }
+        } else {
+          if (!deployToken.trim() && !renderGithubToken.trim()) {
+            throw new Error(t(requiredTokenKey));
+          }
         }
       }
       const config = await updateDeployConfig(buildDeployConfigRequest(deployProviderId));
@@ -6953,7 +7055,15 @@ function HtmlViewer({
     // distinct from the share-popover "opened" signal (artifact_export_result).
     const deployStarted = performance.now();
     const providerForTracking: TrackingDeployProvider =
-      deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID ? 'cloudflare_pages' : 'vercel';
+      deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID
+        ? 'cloudflare_pages'
+        : deployProviderId === NETLIFY_PROVIDER_ID
+          ? 'netlify'
+          : deployProviderId === RENDER_PROVIDER_ID
+            ? 'render'
+            : deployProviderId === RAILWAY_PROVIDER_ID
+              ? 'railway'
+              : 'vercel';
     const firstConfigure = !deployConfig?.configured;
     let savedNewToken = false;
     const fireDeployResult = (
@@ -6976,36 +7086,22 @@ function HtmlViewer({
       });
     };
     try {
-      const cloudflarePagesSelection = buildCloudflarePagesDeploySelection();
+      // Save the latest credentials unconditionally so they are always used for this deploy!
       const typedToken = deployToken.trim();
       const hasNewToken = typedToken && typedToken !== deployConfig?.tokenMask;
       savedNewToken = Boolean(hasNewToken);
-      const cloudflareHints = cloudflareConfigHintsFromForm();
-      const cloudflareHintsChanged = deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID && Boolean(
-        cloudflareHints?.lastZoneId !== deployConfig?.cloudflarePages?.lastZoneId ||
-        cloudflareHints?.lastZoneName !== deployConfig?.cloudflarePages?.lastZoneName ||
-        cloudflareHints?.lastDomainPrefix !== deployConfig?.cloudflarePages?.lastDomainPrefix,
-      );
-      const needsConfigSave =
-        hasNewToken ||
-        teamId.trim() !== (deployConfig?.teamId || '') ||
-        teamSlug.trim() !== (deployConfig?.teamSlug || '') ||
-        cloudflareAccountId.trim() !== (deployConfig?.accountId || '') ||
-        cloudflareHintsChanged ||
-        !deployConfig?.configured;
-      if (needsConfigSave) {
-        const nextConfig = await saveDeployConfig();
-        if (!nextConfig) {
-          // saveDeployConfig bailed (missing/invalid token, e.g. user clicked
-          // Deploy without entering a key) — count as a failed deploy attempt.
-          fireDeployResult('failed', 'CONFIG_REQUIRED');
-          return;
-        }
-        if (!nextConfig?.configured) {
-          const option = getDeployProviderOption(deployProviderId);
-          throw new Error(t(option.tokenRequiredKey, { provider: t(option.labelKey) }));
-        }
+      const nextConfig = await saveDeployConfig({ isDeploying: true });
+      if (!nextConfig) {
+        // saveDeployConfig bailed (missing/invalid token, e.g. user clicked
+        // Deploy without entering a key) — count as a failed deploy attempt.
+        fireDeployResult('failed', 'CONFIG_REQUIRED');
+        return;
       }
+      if (!nextConfig?.configured) {
+        const option = getDeployProviderOption(deployProviderId);
+        throw new Error(t(option.tokenRequiredKey, { provider: t(option.labelKey) }));
+      }
+      const cloudflarePagesSelection = buildCloudflarePagesDeploySelection();
       setDeployPhase('preparing-link');
       const next = await deployProjectFile(projectId, file.name, deployProviderId, cloudflarePagesSelection);
       setDeploymentsByProvider((current) => ({
@@ -7023,6 +7119,9 @@ function HtmlViewer({
             url: next.url,
           }),
         });
+        setActiveSocialShareProviderId(next.providerId);
+        setDeployModalOpen(false);
+        setSocialShareModalOpen(true);
       } else {
         fireDeployResult('failed', `STATUS_${next.status ?? 'UNKNOWN'}`);
       }
@@ -7050,7 +7149,7 @@ function HtmlViewer({
   }
 
   async function retryDeploymentLink() {
-    const current = deployResult || deployment;
+    const current = (deployResult?.providerId === deployProviderId ? deployResult : null) || (deployment?.providerId === deployProviderId ? deployment : null);
     if (!current?.id) return;
     setDeployError(null);
     setDeployPhase('preparing-link');
@@ -7812,7 +7911,7 @@ function HtmlViewer({
       clearBoardComposer();
     }
   }, [activePreviewCommentId, boardMode, effectiveDeck, slideState?.active, visibleSideComments]);
-  const activeDeployment = deployResult || deployment;
+  const activeDeployment = (deployResult?.providerId === deployProviderId ? deployResult : null) || (deployment?.providerId === deployProviderId ? deployment : null);
   const activeDeployedUrl = activeDeployment?.url?.trim() || '';
   const activeDeploymentDelayed = activeDeployment?.status === 'link-delayed';
   const activeDeploymentProtected = activeDeployment?.status === 'protected';
@@ -7879,30 +7978,97 @@ function HtmlViewer({
       ? t('fileViewer.redeployToProvider', { provider: label })
       : t('fileViewer.deployToProvider', { provider: label });
   };
-  const deployedEntries = DEPLOY_PROVIDER_OPTIONS
-    .map((option) => deploymentsByProvider[option.id])
-    .filter((item): item is WebDeploymentInfo => Boolean(item?.url?.trim()));
-  const shareableDeploymentUrl =
-    DEPLOY_PROVIDER_OPTIONS.map((option) => deploymentsByProvider[option.id])
-      .map((item) => publicShareUrlForDeployment(item))
-      .find(Boolean) ?? '';
-  const socialShareBlockedDeployment =
-    shareableDeploymentUrl
-      ? null
-      : deployedEntries.find((item) => deployResultState(item.status) === 'protected' && !publicShareUrlForDeployment(item)) ??
-        deployedEntries.find((item) => !publicShareUrlForDeployment(item)) ??
-        null;
+  const deployCopyLinks = DEPLOY_PROVIDER_OPTIONS.map((option) => ({
+    providerId: option.id,
+    providerLabel: t(option.labelKey),
+    url: deploymentsByProvider[option.id]?.url?.trim() || '',
+  })).filter((item) => item.url);
+  const copyDeployMenuLabel = (providerLabel: string, url: string) =>
+    copiedDeployLink === url.trim()
+      ? t('fileViewer.copied')
+      : providerLabel.toLowerCase().includes('cloudflare')
+        ? t('fileViewer.copyCloudflareLink')
+        : t('fileViewer.copyProviderLink', { provider: providerLabel });
+  const deployActionIconFor = (providerId: WebDeployProviderId) => {
+    if (providerId === 'cloudflare-pages') return 'pages-line';
+    return 'upload-cloud-line';
+  };
+  const latestShareDeploymentDefault = useMemo(
+    () => pickLatestShareDeployment(deploymentsByProvider),
+    [deploymentsByProvider],
+  );
+  const latestSocialShareDeployment = useMemo(() => {
+    const defaultProviderId = latestShareDeploymentDefault?.providerId;
+    const providerId = activeSocialShareProviderId || defaultProviderId;
+    if (!providerId) return latestShareDeploymentDefault;
+    return deploymentsByProvider[providerId] || latestShareDeploymentDefault;
+  }, [activeSocialShareProviderId, latestShareDeploymentDefault, deploymentsByProvider]);
+  const socialShareDeploymentUrl = latestSocialShareDeployment
+    ? publicShareUrlForDeployment(latestSocialShareDeployment) || latestSocialShareDeployment.url?.trim()
+    : '';
+  const socialShareBlockedDeployment = latestSocialShareDeployment && !publicShareUrlForDeployment(latestSocialShareDeployment)
+    ? latestSocialShareDeployment
+    : null;
   const socialShareBlockedState = socialShareBlockedDeployment
     ? deployResultState(socialShareBlockedDeployment.status)
     : null;
-  const socialShareDisplayUrl =
-    shareableDeploymentUrl || socialShareBlockedDeployment?.url?.trim() || activeDeployedUrl;
+  const socialShareDisplayUrl = socialShareDeploymentUrl || activeDeployedUrl;
   const socialShareUnavailableMessage =
     socialShareBlockedState === 'protected'
       ? t('fileViewer.deployLinkProtected')
       : socialShareBlockedState === 'delayed'
         ? t('fileViewer.deployLinkDelayed')
         : t('socialShare.deployFirst');
+  const socialShareResultCards = useMemo<DeployResultCard[]>(() => {
+    if (!latestSocialShareDeployment) return [];
+    const cloudflare = latestSocialShareDeployment.cloudflarePages;
+    const isProtected = latestSocialShareDeployment.status === 'protected';
+    const isDelayed = latestSocialShareDeployment.status === 'link-delayed';
+    const url = latestSocialShareDeployment.url?.trim() || '';
+
+    if (cloudflare) {
+      const cards: DeployResultCard[] = [];
+      const pagesDevUrl = cloudflare.pagesDev?.url || url;
+      if (pagesDevUrl) {
+        cards.push({
+          id: 'pages-dev',
+          label: t('fileViewer.cloudflarePagesDevLinkLabel'),
+          url: pagesDevUrl,
+          status: cloudflare.pagesDev?.status || latestSocialShareDeployment.status || 'link-delayed',
+          message: cloudflare.pagesDev?.statusMessage,
+        });
+      }
+      if (cloudflare.customDomain?.url) {
+        cards.push({
+          id: 'custom-domain',
+          label: t('fileViewer.cloudflareCustomDomainLinkLabel'),
+          url: cloudflare.customDomain.url,
+          status: cloudflare.customDomain.status,
+          message: cloudflare.customDomain.errorMessage || cloudflare.customDomain.statusMessage,
+        });
+      }
+      return cards;
+    }
+
+    if (url) {
+      return [{
+        id: 'default',
+        label: isProtected
+          ? t('fileViewer.deployLinkProtectedLabel')
+          : isDelayed
+            ? t('fileViewer.deployLinkPreparingLabel')
+            : t('fileViewer.deployResultLabel'),
+        url: url,
+        status: latestSocialShareDeployment.status || 'ready',
+        message: isProtected
+          ? t('fileViewer.deployLinkProtected')
+          : isDelayed
+            ? t('fileViewer.deployLinkDelayed')
+            : latestSocialShareDeployment.statusMessage,
+      }];
+    }
+    return [];
+  }, [latestSocialShareDeployment, t]);
   const projectSocialShareRequest = useMemo<SocialShareRequest | null>(() => {
     if (!socialShareDisplayUrl) return null;
     const title = t('socialShare.projectTitle', { title: exportTitle });
@@ -7961,14 +8127,13 @@ function HtmlViewer({
         : socialShareBlockedState === 'delayed'
         ? t('fileViewer.deployLinkPreparingLabel')
           : t('socialShare.deployFirst');
-  const deployActionIconFor = (providerId: WebDeployProviderId) => {
-    if (providerId === 'cloudflare-pages') return 'pages-line';
-    return 'upload-cloud-line';
-  };
-  const latestShareDeployment = useMemo(
-    () => pickLatestShareDeployment(deploymentsByProvider),
-    [deploymentsByProvider],
-  );
+
+
+
+  const latestShareDeployment = useMemo(() => {
+    if (!activeShareProviderId) return latestShareDeploymentDefault;
+    return deploymentsByProvider[activeShareProviderId] || latestShareDeploymentDefault;
+  }, [activeShareProviderId, latestShareDeploymentDefault, deploymentsByProvider]);
   const latestDeployedShareUrl = latestShareDeployment
     ? shareUrlForDeployment(latestShareDeployment)
     : '';
@@ -8648,6 +8813,58 @@ function HtmlViewer({
                           </span>
                         </button>
                       )}
+                      {deployCopyLinks.length > 1 ? (
+                        <>
+                          <div className="share-menu-divider" />
+                          <div
+                            className="share-menu-item"
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '10px',
+                              width: '100%',
+                              padding: '8px 10px',
+                              cursor: 'default',
+                              background: 'transparent',
+                            }}
+                          >
+                            <span className="share-menu-icon" style={{ flex: '0 0 auto' }}>
+                              <RemixIcon name="settings-3-line" size={15} />
+                            </span>
+                            <div style={{ flex: '1 1 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                              <span style={{ fontSize: '12.5px', color: 'var(--text)' }}>
+                                {t('fileViewer.deployProviderLabel')}
+                              </span>
+                              <select
+                                aria-label="Select deployment provider"
+                                value={activeShareProviderId || latestShareDeploymentDefault?.providerId || deployCopyLinks[0]?.providerId}
+                                onChange={(e) => {
+                                  setActiveShareProviderId(e.target.value as WebDeployProviderId);
+                                  setShareLinkFeedback(null);
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                  background: 'var(--bg-subtle)',
+                                  border: '1px solid var(--border)',
+                                  borderRadius: 'var(--radius-sm)',
+                                  color: 'var(--text)',
+                                  fontSize: '11px',
+                                  padding: '2px 4px',
+                                  cursor: 'pointer',
+                                  outline: 'none',
+                                  maxWidth: '120px',
+                                }}
+                              >
+                                {deployCopyLinks.map((item) => (
+                                  <option key={item.providerId} value={item.providerId}>
+                                    {item.providerLabel}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </>
+                      ) : null}
                       <div className="share-menu-divider" />
                       <div className="share-menu-section-label" role="presentation">
                         {t('fileViewer.shareMenuPublishOnline')}
@@ -9354,7 +9571,14 @@ function HtmlViewer({
             if (event.target === event.currentTarget) closeDeployModal();
           }}
         >
-          <div className="modal deploy-modal deploy-flow-modal" role="dialog" aria-modal="true">
+          <div
+            className="modal deploy-modal deploy-flow-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => {
+              event.stopPropagation();
+            }}
+          >
             <div className="deploy-flow-modal__scroll">
               <div className="modal-head">
                 <div className="kicker">{deployModalKicker}</div>
@@ -9362,60 +9586,6 @@ function HtmlViewer({
                 <p className="subtitle">{deployModalSubtitle}</p>
               </div>
               <div className="deploy-form">
-                <div className={`deploy-social-share${activeProjectSocialShare ? '' : ' is-locked'}${socialShareBlockedState ? ` is-${socialShareBlockedState}` : ''}`}>
-                  <div className="deploy-social-share__head">
-                    <div className="deploy-social-share__label">
-                      {t('socialShare.projectSection')}
-                    </div>
-                    {socialShareDisplayUrl ? (
-                      <a
-                        className="deploy-social-share__url"
-                        href={socialShareDisplayUrl}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                      >
-                        {socialShareDisplayUrl}
-                      </a>
-                    ) : null}
-                  </div>
-                  {!activeProjectSocialShare || socialShareBlockedState ? (
-                    <p className="hint">{socialShareUnavailableMessage}</p>
-                  ) : null}
-                  {activeProjectSocialShare ? (
-                    <SocialShareGrid
-                      share={activeProjectSocialShare}
-                      onAfterShare={closeDeployModal}
-                    />
-                  ) : null}
-                  {socialShareBlockedDeployment?.url ? (
-                    <div className="deploy-social-share__actions">
-                      <button
-                        type="button"
-                        className="viewer-action"
-                        onClick={() => {
-                          void copyDeployLink(socialShareBlockedDeployment.url);
-                        }}
-                      >
-                        <Icon name="copy" size={14} />
-                        <span>{copyDeployLabel(socialShareBlockedDeployment.url)}</span>
-                      </button>
-                      {activeDeployment?.id === socialShareBlockedDeployment.id ? (
-                        <button
-                          type="button"
-                          className="viewer-action"
-                          disabled={deployPhase === 'preparing-link'}
-                          onClick={() => {
-                            void retryDeploymentLink();
-                          }}
-                        >
-                          {deployPhase === 'preparing-link'
-                            ? t('fileViewer.preparingPublicLink')
-                            : t('fileViewer.retryLink')}
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
               <label className="deploy-provider-field">
                 <span className="deploy-field-title">{t('fileViewer.deployProviderLabel')}</span>
                 <select
@@ -9441,15 +9611,73 @@ function HtmlViewer({
                   {t(deployProvider.tokenLinkKey)}
                 </a>
               </div>
-              <div className="deploy-token-input-row">
+              <div className="secret-input-wrapper">
                 <input
                   ref={deployTokenInputRef}
                   id="deploy-token"
-                  type="password"
+                  type={showDeployToken ? 'text' : 'password'}
                   value={deployToken}
                   placeholder={t(deployProvider.tokenPlaceholderKey, { provider: deployProviderLabel })}
                   onChange={(e) => setDeployToken(e.target.value)}
                 />
+                <button
+                  type="button"
+                  className="secret-input-toggle"
+                  onClick={() => setShowDeployToken(!showDeployToken)}
+                  aria-label={t('fileViewer.toggleTokenVisibility')}
+                  aria-pressed={showDeployToken}
+                >
+                  <Icon name={showDeployToken ? 'eye-off' : 'eye'} size={16} />
+                </button>
+              </div>
+              {deployProviderId === NETLIFY_PROVIDER_ID || deployProviderId === RENDER_PROVIDER_ID || deployProviderId === RAILWAY_PROVIDER_ID ? (
+                <div className="deploy-field-grid single-field" style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '12px' }}>
+                  <div className="field-label-row">
+                    <label htmlFor="github-pat-token">{t('fileViewer.githubPatToken')}</label>
+                    <span className="field-label-note" style={{ display: 'inline-flex', flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', gap: '8px', fontSize: '11px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                      {deployConfig?.githubTokenMask ? (
+                        <span className="hint" style={{ margin: 0, fontSize: '11px', whiteSpace: 'nowrap', flexShrink: 0 }}>{t('fileViewer.githubPatTokenReuseHint')}</span>
+                      ) : null}
+                      <a
+                        href={
+                          deployProviderId === NETLIFY_PROVIDER_ID
+                            ? 'https://github.com/settings/tokens/new?scopes=repo&description=Open%20Design%20Deploy'
+                            : 'https://github.com/settings/tokens/new?scopes=public_repo&description=Open%20Design%20Deploy'
+                        }
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        style={{ fontSize: '11px', whiteSpace: 'nowrap', flexShrink: 0 }}
+                      >
+                        {t('fileViewer.githubPatTokenGetLink')}
+                      </a>
+                    </span>
+                  </div>
+                  <div className="secret-input-wrapper">
+                    <input
+                      id="github-pat-token"
+                      type={showGithubToken ? 'text' : 'password'}
+                      value={renderGithubToken}
+                      placeholder={t('fileViewer.githubPatTokenPlaceholder')}
+                      onChange={(e) => setRenderGithubToken(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="secret-input-toggle"
+                      onClick={() => setShowGithubToken(!showGithubToken)}
+                      aria-label={t('fileViewer.toggleTokenVisibility')}
+                      aria-pressed={showGithubToken}
+                    >
+                      <Icon name={showGithubToken ? 'eye-off' : 'eye'} size={16} />
+                    </button>
+                  </div>
+                  <p className="hint">
+                    {deployProviderId === NETLIFY_PROVIDER_ID
+                      ? t('fileViewer.githubPrivateRepoHint')
+                      : t('fileViewer.githubPublicRepoHint')}
+                  </p>
+                </div>
+              ) : null}
+              <div className="deploy-config-actions">
                 <button
                   type="button"
                   className="ghost-link button-like"
@@ -9541,7 +9769,7 @@ function HtmlViewer({
                     </p>
                   ) : null}
                 </>
-              ) : (
+              ) : deployProviderId === DEFAULT_DEPLOY_PROVIDER_ID ? (
                 <div className="deploy-field-grid">
                   <label>
                     <span className="deploy-field-title">{t('fileViewer.vercelTeamId')}</span>
@@ -9560,7 +9788,10 @@ function HtmlViewer({
                     />
                   </label>
                 </div>
-              )}
+              ) : null}
+              {deployProvider.previewHintKey ? (
+                <p className="hint">{t(deployProvider.previewHintKey)}</p>
+              ) : null}
               {deployError ? <p className="deploy-error">{deployError}</p> : null}
               {!deployError
                 && deployPhase === 'idle'
@@ -9668,6 +9899,200 @@ function HtmlViewer({
                 }}
               >
                 {deployButtonLabel}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      ) : null}
+      {socialShareModalOpen && typeof document !== 'undefined' ? createPortal(
+        <div
+          className="modal-backdrop viewer-modal-backdrop social-share-flow-backdrop"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeSocialShareModal();
+          }}
+        >
+          <div
+            className="modal deploy-modal social-share-flow-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => {
+              event.stopPropagation();
+            }}
+            style={{ maxWidth: '480px' }}
+          >
+            <div className="deploy-flow-modal__scroll">
+              <div className="modal-head">
+                <div className="kicker">{t('socialShare.projectSection')}</div>
+                <h2>{t('fileViewer.shareLabel')}</h2>
+                <p className="subtitle">{t('fileViewer.shareLinkPublishGuide')}</p>
+              </div>
+              <div className="deploy-form" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {deployCopyLinks.length > 1 ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '10px 12px',
+                      background: 'var(--bg-subtle)',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text)' }}>
+                      {t('fileViewer.deployProviderLabel')}
+                    </span>
+                    <select
+                      aria-label="Select deployment provider for social share"
+                      value={activeSocialShareProviderId || latestShareDeploymentDefault?.providerId || deployCopyLinks[0]?.providerId}
+                      onChange={(e) => setActiveSocialShareProviderId(e.target.value as WebDeployProviderId)}
+                      style={{
+                        background: 'var(--bg)',
+                        border: '1px solid var(--border)',
+                        borderRadius: 'var(--radius-sm)',
+                        color: 'var(--text)',
+                        fontSize: '12px',
+                        padding: '4px 8px',
+                        cursor: 'pointer',
+                        outline: 'none',
+                        minWidth: '140px',
+                      }}
+                    >
+                      {deployCopyLinks.map((item) => (
+                        <option key={item.providerId} value={item.providerId}>
+                          {item.providerLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+
+                <div className={`deploy-social-share${activeProjectSocialShare ? '' : ' is-locked'}${socialShareBlockedState ? ` is-${socialShareBlockedState}` : ''}`} style={{ marginTop: 0 }}>
+                  <div className="deploy-social-share__head">
+                    <div className="deploy-social-share__label">
+                      {t('socialShare.projectSection')}
+                    </div>
+                    {socialShareDisplayUrl ? (
+                      <a
+                        className="deploy-social-share__url"
+                        href={socialShareDisplayUrl}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                      >
+                        {socialShareDisplayUrl}
+                      </a>
+                    ) : null}
+                  </div>
+                  {!activeProjectSocialShare || socialShareBlockedState ? (
+                    <p className="hint">{socialShareUnavailableMessage}</p>
+                  ) : null}
+                  {activeProjectSocialShare ? (
+                    <SocialShareGrid
+                      share={activeProjectSocialShare}
+                      onAfterShare={closeSocialShareModal}
+                    />
+                  ) : null}
+                  {socialShareBlockedDeployment?.url && latestSocialShareDeployment?.id === socialShareBlockedDeployment.id ? (
+                    <div className="deploy-social-share__actions">
+                      <button
+                        type="button"
+                        className="viewer-action"
+                        disabled={deployPhase === 'preparing-link'}
+                        onClick={() => {
+                          void retryDeploymentLink();
+                        }}
+                      >
+                        {deployPhase === 'preparing-link'
+                          ? t('fileViewer.preparingPublicLink')
+                          : t('fileViewer.retryLink')}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
+                {socialShareResultCards.length > 0 ? (
+                  <div className={`deploy-result-block ${deployResultState(latestSocialShareDeployment?.status)}`}>
+                    <div className="deploy-result-summary" style={{ padding: 0, border: 'none', background: 'transparent' }}>
+                      <div className="deploy-result-links" style={{ marginTop: 0 }}>
+                        {socialShareResultCards.map((card) => {
+                          const state = deployResultState(card.status);
+                          const canRetry = state === 'delayed' || state === 'protected';
+                          const isDisabled = state === 'protected' || state === 'failed';
+                          return (
+                            <div key={card.id} className={`deploy-result-link ${state}`} style={{ margin: 0 }}>
+                              <div className="deploy-result-link-main">
+                                <div className="deploy-result-link-head">
+                                  <span className="deploy-result-link-label">{card.label}</span>
+                                  <span className={`deploy-result-link-state ${state}`}>{statusLabelFor(state)}</span>
+                                </div>
+                                {card.message ? (
+                                  <p className="deploy-result-link-message">{card.message}</p>
+                                ) : null}
+                                <a
+                                  className="deploy-result-url"
+                                  href={card.url}
+                                  target="_blank"
+                                  rel="noreferrer noopener"
+                                >
+                                  {card.url}
+                                </a>
+                              </div>
+                              <div className="deploy-result-actions">
+                                {canRetry ? (
+                                  <button
+                                    type="button"
+                                    className="viewer-action"
+                                    disabled={deployPhase === 'preparing-link'}
+                                    onClick={() => {
+                                      void retryDeploymentLink();
+                                    }}
+                                  >
+                                    {deployPhase === 'preparing-link'
+                                      ? t('fileViewer.preparingPublicLink')
+                                      : t('fileViewer.retryLink')}
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="viewer-action"
+                                  onClick={() => {
+                                    void copyDeployLink(card.url);
+                                  }}
+                                >
+                                  <Icon name="copy" size={14} />
+                                  <span>{copyDeployLabel(card.url)}</span>
+                                </button>
+                                <a
+                                  className={`ghost-link ${isDisabled ? 'disabled' : ''}`}
+                                  href={isDisabled ? undefined : card.url}
+                                  target="_blank"
+                                  rel="noreferrer noopener"
+                                  aria-disabled={isDisabled}
+                                >
+                                  <Icon name="upload" size={14} />
+                                  {t('fileViewer.open')}
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            <div className="modal-foot">
+              <button
+                type="button"
+                className="viewer-action secondary"
+                onClick={closeSocialShareModal}
+                style={{ width: '100%', justifyContent: 'center' }}
+              >
+                {t('common.close') || 'Close'}
               </button>
             </div>
           </div>

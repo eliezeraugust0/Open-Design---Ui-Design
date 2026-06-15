@@ -1117,3 +1117,24 @@
   border-color: var(--border);
   font-weight: 500;
 }
+
+.secret-input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.secret-input-wrapper input {
+  width: 100%;
+  padding-right: 36px;
+}
+.secret-input-toggle {
+  position: absolute;
+  right: 8px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}

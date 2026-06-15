@@ -8,14 +8,22 @@ import { listFiles, readProjectFile, validateProjectPath } from './projects.js';
 
 export const VERCEL_PROVIDER_ID = 'vercel-self';
 export const CLOUDFLARE_PAGES_PROVIDER_ID = 'cloudflare-pages';
+export const NETLIFY_PROVIDER_ID = 'netlify';
+export const RENDER_PROVIDER_ID = 'render';
+export const RAILWAY_PROVIDER_ID = 'railway';
 export const SAVED_TOKEN_MASK = 'saved-vercel-token';
 export const SAVED_CLOUDFLARE_TOKEN_MASK = 'saved-cloudflare-token';
+export const SAVED_NETLIFY_TOKEN_MASK = 'saved-netlify-token';
+export const SAVED_RENDER_TOKEN_MASK = 'saved-render-token';
+export const SAVED_RAILWAY_TOKEN_MASK = 'saved-railway-token';
+export const SAVED_GITHUB_TOKEN_MASK = 'saved-github-token';
 
 type JsonObject = Record<string, any>;
-type DeployProviderId = typeof VERCEL_PROVIDER_ID | typeof CLOUDFLARE_PAGES_PROVIDER_ID;
+type DeployProviderId = typeof VERCEL_PROVIDER_ID | typeof CLOUDFLARE_PAGES_PROVIDER_ID | typeof NETLIFY_PROVIDER_ID | typeof RENDER_PROVIDER_ID | typeof RAILWAY_PROVIDER_ID;
 type DeployErrorDetails = JsonObject | string | undefined;
 type DeployConfig = {
   token: string;
+  githubToken?: string | undefined;
   teamId?: string | undefined;
   teamSlug?: string | undefined;
   accountId?: string | undefined;
@@ -51,6 +59,7 @@ function errorMessage(err: unknown, fallback: string): string {
 
 const VERCEL_API = 'https://api.vercel.com';
 const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4';
+const NETLIFY_API = 'https://api.netlify.com/api/v1';
 const CLOUDFLARE_API_PAGE_SIZE = 100;
 const CLOUDFLARE_API_MAX_PAGES = 100;
 export const CLOUDFLARE_PAGES_ASSET_UPLOAD_MAX_FILES = 100;
@@ -75,15 +84,20 @@ export class DeployError extends Error {
 
 export function deployConfigPath(providerId: DeployProviderId = VERCEL_PROVIDER_ID) {
   const base = process.env.OD_USER_STATE_DIR || path.join(os.homedir(), '.open-design');
-  return path.join(base, providerId === CLOUDFLARE_PAGES_PROVIDER_ID ? 'cloudflare-pages.json' : 'vercel.json');
+  if (providerId === CLOUDFLARE_PAGES_PROVIDER_ID) return path.join(base, 'cloudflare-pages.json');
+  if (providerId === NETLIFY_PROVIDER_ID) return path.join(base, 'netlify.json');
+  if (providerId === RENDER_PROVIDER_ID) return path.join(base, 'render.json');
+  if (providerId === RAILWAY_PROVIDER_ID) return path.join(base, 'railway.json');
+  return path.join(base, 'vercel.json');
 }
 
 export async function readVercelConfig(): Promise<DeployConfig> {
   try {
     const raw = await readFile(deployConfigPath(VERCEL_PROVIDER_ID), 'utf8');
     const parsed = JSON.parse(raw);
+    const token = typeof parsed.token === 'string' ? parsed.token : '';
     return {
-      token: typeof parsed.token === 'string' ? parsed.token : '',
+      token: token === SAVED_TOKEN_MASK ? '' : token,
       teamId: typeof parsed.teamId === 'string' ? parsed.teamId : '',
       teamSlug: typeof parsed.teamSlug === 'string' ? parsed.teamSlug : '',
     };
@@ -97,8 +111,9 @@ export async function readCloudflarePagesConfig(): Promise<DeployConfig> {
   try {
     const raw = await readFile(deployConfigPath(CLOUDFLARE_PAGES_PROVIDER_ID), 'utf8');
     const parsed = JSON.parse(raw);
+    const token = typeof parsed.token === 'string' ? parsed.token : '';
     return {
-      token: typeof parsed.token === 'string' ? parsed.token : '',
+      token: token === SAVED_CLOUDFLARE_TOKEN_MASK ? '' : token,
       accountId: typeof parsed.accountId === 'string' ? parsed.accountId : '',
       projectName: typeof parsed.projectName === 'string' ? parsed.projectName : '',
       cloudflarePages: normalizeCloudflarePagesConfigHints(parsed.cloudflarePages),
@@ -109,14 +124,65 @@ export async function readCloudflarePagesConfig(): Promise<DeployConfig> {
   }
 }
 
+export async function readNetlifyConfig(): Promise<DeployConfig> {
+  try {
+    const raw = await readFile(deployConfigPath(NETLIFY_PROVIDER_ID), 'utf8');
+    const parsed = JSON.parse(raw);
+    const token = typeof parsed.token === 'string' ? parsed.token : '';
+    const githubToken = typeof parsed.githubToken === 'string' ? parsed.githubToken : '';
+    return {
+      token: token === SAVED_NETLIFY_TOKEN_MASK ? '' : token,
+      githubToken: githubToken === SAVED_GITHUB_TOKEN_MASK ? '' : githubToken,
+    };
+  } catch (err) {
+    if (isErrnoException(err) && err.code === 'ENOENT') return { token: '', githubToken: '' };
+    throw err;
+  }
+}
+
+export async function readRenderConfig(): Promise<DeployConfig> {
+  try {
+    const raw = await readFile(deployConfigPath(RENDER_PROVIDER_ID), 'utf8');
+    const parsed = JSON.parse(raw);
+    const token = typeof parsed.token === 'string' ? parsed.token : '';
+    const githubToken = typeof parsed.githubToken === 'string' ? parsed.githubToken : '';
+    return {
+      token: token === SAVED_RENDER_TOKEN_MASK ? '' : token,
+      githubToken: githubToken === SAVED_GITHUB_TOKEN_MASK ? '' : githubToken,
+    };
+  } catch (err) {
+    if (isErrnoException(err) && err.code === 'ENOENT') return { token: '', githubToken: '' };
+    throw err;
+  }
+}
+
+export async function readRailwayConfig(): Promise<DeployConfig> {
+  try {
+    const raw = await readFile(deployConfigPath(RAILWAY_PROVIDER_ID), 'utf8');
+    const parsed = JSON.parse(raw);
+    const token = typeof parsed.token === 'string' ? parsed.token : '';
+    const githubToken = typeof parsed.githubToken === 'string' ? parsed.githubToken : '';
+    return {
+      token: token === SAVED_RAILWAY_TOKEN_MASK ? '' : token,
+      githubToken: githubToken === SAVED_GITHUB_TOKEN_MASK ? '' : githubToken,
+    };
+  } catch (err) {
+    if (isErrnoException(err) && err.code === 'ENOENT') return { token: '', githubToken: '' };
+    throw err;
+  }
+}
+
+function preserveSecretInput(inputValue: unknown, currentValue: string | undefined, mask: string) {
+  if (typeof inputValue !== 'string') return currentValue || '';
+  const trimmed = inputValue.trim();
+  if (!trimmed || trimmed === mask) return currentValue || '';
+  return trimmed;
+}
+
 export async function writeVercelConfig(input: Partial<DeployConfig>) {
   const current = await readVercelConfig();
-  const tokenInput = typeof input?.token === 'string' ? input.token.trim() : '';
   const next = {
-    token:
-      tokenInput && tokenInput !== SAVED_TOKEN_MASK
-        ? tokenInput
-        : current.token,
+    token: preserveSecretInput(input?.token, current.token, SAVED_TOKEN_MASK),
     teamId: typeof input?.teamId === 'string' ? input.teamId.trim() : current.teamId,
     teamSlug:
       typeof input?.teamSlug === 'string' ? input.teamSlug.trim() : current.teamSlug,
@@ -127,13 +193,9 @@ export async function writeVercelConfig(input: Partial<DeployConfig>) {
 
 export async function writeCloudflarePagesConfig(input: Partial<DeployConfig>) {
   const current = await readCloudflarePagesConfig();
-  const tokenInput = typeof input?.token === 'string' ? input.token.trim() : '';
   const cloudflarePages = normalizeCloudflarePagesConfigHints(input?.cloudflarePages, current.cloudflarePages);
   const next: DeployConfig = {
-    token:
-      tokenInput && tokenInput !== SAVED_CLOUDFLARE_TOKEN_MASK
-        ? tokenInput
-        : current.token,
+    token: preserveSecretInput(input?.token, current.token, SAVED_CLOUDFLARE_TOKEN_MASK),
     accountId: typeof input?.accountId === 'string' ? input.accountId.trim() : current.accountId,
     // Legacy installs may already have a saved Cloudflare Pages projectName.
     // New writes intentionally stop treating it as user configuration: the
@@ -146,6 +208,36 @@ export async function writeCloudflarePagesConfig(input: Partial<DeployConfig>) {
   if (!next.accountId) throw new DeployError('Cloudflare account ID is required.', 400);
   await writeDeployConfigFile(deployConfigPath(CLOUDFLARE_PAGES_PROVIDER_ID), next);
   return publicCloudflarePagesConfig(next);
+}
+
+export async function writeNetlifyConfig(input: Partial<DeployConfig>) {
+  const current = await readNetlifyConfig();
+  const next = {
+    token: preserveSecretInput(input?.token, current.token, SAVED_NETLIFY_TOKEN_MASK),
+    githubToken: preserveSecretInput(input?.githubToken, current.githubToken, SAVED_GITHUB_TOKEN_MASK),
+  };
+  await writeDeployConfigFile(deployConfigPath(NETLIFY_PROVIDER_ID), next);
+  return publicNetlifyConfig(next);
+}
+
+export async function writeRenderConfig(input: Partial<DeployConfig>) {
+  const current = await readRenderConfig();
+  const next = {
+    token: preserveSecretInput(input?.token, current.token, SAVED_RENDER_TOKEN_MASK),
+    githubToken: preserveSecretInput(input?.githubToken, current.githubToken, SAVED_GITHUB_TOKEN_MASK),
+  };
+  await writeDeployConfigFile(deployConfigPath(RENDER_PROVIDER_ID), next);
+  return publicRenderConfig(next);
+}
+
+export async function writeRailwayConfig(input: Partial<DeployConfig>) {
+  const current = await readRailwayConfig();
+  const next = {
+    token: preserveSecretInput(input?.token, current.token, SAVED_RAILWAY_TOKEN_MASK),
+    githubToken: preserveSecretInput(input?.githubToken, current.githubToken, SAVED_GITHUB_TOKEN_MASK),
+  };
+  await writeDeployConfigFile(deployConfigPath(RAILWAY_PROVIDER_ID), next);
+  return publicRailwayConfig(next);
 }
 
 async function writeDeployConfigFile(file: string, config: DeployConfig) {
@@ -185,23 +277,68 @@ export function publicCloudflarePagesConfig(config: Partial<DeployConfig>) {
   return body;
 }
 
+export function publicNetlifyConfig(config: Partial<DeployConfig>) {
+  return {
+    providerId: NETLIFY_PROVIDER_ID,
+    configured: Boolean(config?.token && config?.githubToken),
+    tokenMask: config?.token ? SAVED_NETLIFY_TOKEN_MASK : '',
+    githubTokenMask: config?.githubToken ? SAVED_GITHUB_TOKEN_MASK : '',
+    teamId: '',
+    teamSlug: '',
+    target: 'preview',
+  };
+}
+
+export function publicRenderConfig(config: Partial<DeployConfig>) {
+  return {
+    providerId: RENDER_PROVIDER_ID,
+    configured: Boolean(config?.token && config?.githubToken),
+    tokenMask: config?.token ? SAVED_RENDER_TOKEN_MASK : '',
+    githubTokenMask: config?.githubToken ? SAVED_GITHUB_TOKEN_MASK : '',
+    teamId: '',
+    teamSlug: '',
+    target: 'preview',
+  };
+}
+
+export function publicRailwayConfig(config: Partial<DeployConfig>) {
+  return {
+    providerId: RAILWAY_PROVIDER_ID,
+    configured: Boolean(config?.token && config?.githubToken),
+    tokenMask: config?.token ? SAVED_RAILWAY_TOKEN_MASK : '',
+    githubTokenMask: config?.githubToken ? SAVED_GITHUB_TOKEN_MASK : '',
+    teamId: '',
+    teamSlug: '',
+    target: 'preview',
+  };
+}
+
 export async function readDeployConfig(providerId: DeployProviderId = VERCEL_PROVIDER_ID) {
   if (providerId === CLOUDFLARE_PAGES_PROVIDER_ID) return readCloudflarePagesConfig();
+  if (providerId === NETLIFY_PROVIDER_ID) return readNetlifyConfig();
+  if (providerId === RENDER_PROVIDER_ID) return readRenderConfig();
+  if (providerId === RAILWAY_PROVIDER_ID) return readRailwayConfig();
   return readVercelConfig();
 }
 
 export async function writeDeployConfig(providerId: DeployProviderId = VERCEL_PROVIDER_ID, input: Partial<DeployConfig> = {}) {
   if (providerId === CLOUDFLARE_PAGES_PROVIDER_ID) return writeCloudflarePagesConfig(input);
+  if (providerId === NETLIFY_PROVIDER_ID) return writeNetlifyConfig(input);
+  if (providerId === RENDER_PROVIDER_ID) return writeRenderConfig(input);
+  if (providerId === RAILWAY_PROVIDER_ID) return writeRailwayConfig(input);
   return writeVercelConfig(input);
 }
 
 export function publicDeployConfigForProvider(providerId: DeployProviderId = VERCEL_PROVIDER_ID, config: Partial<DeployConfig> = {}) {
   if (providerId === CLOUDFLARE_PAGES_PROVIDER_ID) return publicCloudflarePagesConfig(config);
+  if (providerId === NETLIFY_PROVIDER_ID) return publicNetlifyConfig(config);
+  if (providerId === RENDER_PROVIDER_ID) return publicRenderConfig(config);
+  if (providerId === RAILWAY_PROVIDER_ID) return publicRailwayConfig(config);
   return publicDeployConfig(config);
 }
 
 export function isDeployProviderId(value: unknown): value is DeployProviderId {
-  return value === VERCEL_PROVIDER_ID || value === CLOUDFLARE_PAGES_PROVIDER_ID;
+  return value === VERCEL_PROVIDER_ID || value === CLOUDFLARE_PAGES_PROVIDER_ID || value === NETLIFY_PROVIDER_ID || value === RENDER_PROVIDER_ID || value === RAILWAY_PROVIDER_ID;
 }
 
 function normalizeCloudflarePagesConfigHints(input: unknown, fallback: CloudflarePagesConfigHints = {}): CloudflarePagesConfigHints {
@@ -433,6 +570,917 @@ export async function deployToVercel({ config, files, projectId }: { config: Dep
     status: link.status,
     statusMessage: link.statusMessage,
     reachableAt: link.reachableAt,
+  };
+}
+
+async function readNetlifyJson(resp: Response): Promise<any> {
+  try {
+    return await resp.json();
+  } catch {
+    return null;
+  }
+}
+
+async function pollNetlifyDeploy(config: DeployConfig, deploymentId: string, { timeoutMs = 60_000, intervalMs = 2_000 } = {}) {
+  const startedAt = Date.now();
+  let last: any = null;
+  while (Date.now() - startedAt <= timeoutMs) {
+    const resp = await fetch(`${NETLIFY_API}/deploys/${encodeURIComponent(deploymentId)}`, {
+      headers: { Authorization: `Bearer ${config.token}` },
+    });
+    const json = await readNetlifyJson(resp);
+    if (!resp.ok) {
+      throw new DeployError(json?.message || `Netlify deploy status lookup failed (${resp.status}).`, 502, json);
+    }
+    last = json;
+    const state = typeof json?.state === 'string' ? json.state.toLowerCase() : '';
+    if (state === 'ready') return json;
+    if (state === 'error' || state === 'rejected') {
+      throw new DeployError(json?.error_message || json?.message || 'Netlify deployment failed.', 502, json);
+    }
+    if (Date.now() - startedAt >= timeoutMs) break;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return last;
+}
+
+export async function deployToNetlify({
+  config,
+  files,
+  projectId,
+  priorMetadata,
+}: {
+  config: DeployConfig;
+  files: DeployFile[];
+  projectId: string;
+  priorMetadata?: JsonObject | undefined;
+}) {
+  if (!config?.token) {
+    throw new DeployError('Netlify token is required.', 400);
+  }
+  if (!config?.githubToken) {
+    throw new DeployError('GitHub PAT is required.', 400);
+  }
+
+  // 1. Get user details from GitHub
+  const userResp = await fetch('https://api.github.com/user', {
+    headers: {
+      Authorization: `Bearer ${config.githubToken}`,
+      Accept: 'application/vnd.github.v3+json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+  });
+  if (!userResp.ok) {
+    const errText = await userResp.text();
+    throw new DeployError(`Failed to fetch GitHub user details: ${errText}`, 502);
+  }
+  const githubUser = (await userResp.json()) as any;
+  const username = githubUser.login;
+
+  // 2. Ensure GitHub repository exists
+  const netlifyToml = `[build]\n  command = ""\n  publish = "."\n`;
+
+  // Add netlify.toml to files array if not present
+  if (!files.some((f) => f.file === 'netlify.toml')) {
+    files.push({
+      file: 'netlify.toml',
+      data: netlifyToml,
+      contentType: 'text/toml',
+    });
+  }
+
+  const repoName = `od-${projectId}`;
+  const repoUrl = `https://api.github.com/repos/${username}/${repoName}`;
+  const repoCheck = await fetch(repoUrl, {
+    headers: {
+      Authorization: `Bearer ${config.githubToken}`,
+      Accept: 'application/vnd.github.v3+json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+  });
+
+  let repoId: number;
+  if (repoCheck.status === 404) {
+    const createResp = await fetch('https://api.github.com/user/repos', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.githubToken}`,
+        Accept: 'application/vnd.github.v3+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'Open-Design-Daemon',
+      },
+      body: JSON.stringify({
+        name: repoName,
+        private: true,
+        auto_init: true,
+      }),
+    });
+    if (!createResp.ok) {
+      const errText = await createResp.text();
+      throw new DeployError(`Failed to create GitHub repository: ${errText}`, 502);
+    }
+    const createJson = (await createResp.json()) as any;
+    repoId = createJson.id;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  } else if (!repoCheck.ok) {
+    const errText = await repoCheck.text();
+    throw new DeployError(`Failed to check GitHub repository: ${errText}`, 502);
+  } else {
+    const repoJson = (await repoCheck.json()) as any;
+    repoId = repoJson.id;
+  }
+
+  // Generate a deploy key on Netlify
+  const deployKeyResp = await fetch(`${NETLIFY_API}/deploy_keys`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      'Content-Type': 'application/json',
+    },
+  });
+  if (!deployKeyResp.ok) {
+    const errText = await deployKeyResp.text();
+    throw new DeployError(`Failed to create Netlify deploy key: ${errText}`, 502);
+  }
+  const deployKey = (await deployKeyResp.json()) as any;
+  const deployKeyId = deployKey.id;
+  const publicKey = deployKey.public_key;
+
+  // Add the public key to the GitHub repository as a deploy key
+  const addKeyResp = await fetch(`https://api.github.com/repos/${username}/${repoName}/keys`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.githubToken}`,
+      Accept: 'application/vnd.github.v3+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+    body: JSON.stringify({
+      title: 'Netlify Deploy Key',
+      key: publicKey,
+      read_only: true,
+    }),
+  });
+  if (!addKeyResp.ok) {
+    const errText = await addKeyResp.text();
+    if (!errText.includes('already_exists') && !errText.includes('already exists')) {
+      throw new DeployError(`Failed to add deploy key to GitHub repository: ${errText}`, 502);
+    }
+  }
+
+  // 3. Sync files to the GitHub repository
+  for (const file of files) {
+    await createOrUpdateGitHubFile(username, repoName, config.githubToken, file.file, file.data);
+  }
+
+  // 4. Find or create Netlify site linked to the GitHub repo
+  let siteId = priorMetadata?.siteId;
+  let serviceUrl = priorMetadata?.serviceUrl;
+  const siteName = safeVercelProjectName(`od-${projectId}`);
+
+  if (!siteId) {
+    // Try to find existing site by name
+    const listResp = await fetch(`${NETLIFY_API}/sites?name=${siteName}&filter=all`, {
+      headers: { Authorization: `Bearer ${config.token}` },
+    });
+    const sites = await readNetlifyJson(listResp);
+    if (listResp.ok && Array.isArray(sites)) {
+      const existing = sites.find((s: any) => s.name === siteName);
+      if (existing) {
+        siteId = existing.id || existing.site_id;
+        serviceUrl = existing.ssl_url || existing.url;
+      }
+    }
+  }
+
+  if (siteId) {
+    // Ensure the site is linked to the GitHub repository
+    const updateSiteResp = await fetch(`${NETLIFY_API}/sites/${siteId}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        repo: {
+          provider: 'github',
+          repo: `${username}/${repoName}`,
+          repo_id: repoId,
+          private: false,
+          branch: 'main',
+          cmd: '',
+          dir: '.',
+          deploy_key_id: deployKeyId,
+        },
+      }),
+    });
+    if (!updateSiteResp.ok) {
+      const errJson = await readNetlifyJson(updateSiteResp);
+      const errMsg = errJson?.message || errJson?.error || `Failed to update Netlify site repository settings (${updateSiteResp.status}).`;
+      throw new DeployError(errMsg, 502, errJson);
+    }
+  } else {
+    // Create a new site linked to the GitHub repo
+    const createSiteResp = await fetch(`${NETLIFY_API}/sites`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: siteName,
+        repo: {
+          provider: 'github',
+          repo: `${username}/${repoName}`,
+          repo_id: repoId,
+          private: false,
+          branch: 'main',
+          cmd: '',
+          dir: '.',
+          deploy_key_id: deployKeyId,
+        },
+      }),
+    });
+    const site = await readNetlifyJson(createSiteResp);
+    if (createSiteResp.ok && (site?.id || site?.site_id)) {
+      siteId = site.id || site.site_id;
+      serviceUrl = site.ssl_url || site.url;
+    } else {
+      // Fallback: create site without repo link, then update it
+      const fallbackResp = await fetch(`${NETLIFY_API}/sites`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: siteName }),
+      });
+      const fallbackSite = await readNetlifyJson(fallbackResp);
+      if (!fallbackResp.ok || !(fallbackSite?.id || fallbackSite?.site_id)) {
+        throw new DeployError(fallbackSite?.message || 'Failed to create Netlify site.', 502, fallbackSite);
+      }
+      siteId = fallbackSite.id || fallbackSite.site_id;
+      serviceUrl = fallbackSite.ssl_url || fallbackSite.url;
+
+      // Update / Link repository settings
+      const updateSiteResp = await fetch(`${NETLIFY_API}/sites/${siteId}`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          repo: {
+            provider: 'github',
+            repo: `${username}/${repoName}`,
+            repo_id: repoId,
+            private: false,
+            branch: 'main',
+            cmd: '',
+            dir: '.',
+            deploy_key_id: deployKeyId,
+          },
+        }),
+      });
+      if (!updateSiteResp.ok) {
+        const errJson = await readNetlifyJson(updateSiteResp);
+        const errMsg = errJson?.message || errJson?.error || `Failed to update fallback Netlify site repository settings (${updateSiteResp.status}).`;
+        throw new DeployError(errMsg, 502, errJson);
+      }
+    }
+  }
+
+  // 5. Trigger a new deploy programmatically via /builds endpoint
+  let deploymentId = '';
+  try {
+    const triggerResp = await fetch(`${NETLIFY_API}/sites/${siteId}/builds`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+    if (triggerResp.ok) {
+      const buildResult = await readNetlifyJson(triggerResp);
+      deploymentId = buildResult?.deploy_id || buildResult?.id || '';
+    }
+  } catch (err) {
+    console.error('Failed to trigger Netlify build:', err);
+  }
+
+  // Fallback: If no deployment ID was returned by the trigger, query the site's deploys list
+  if (!deploymentId) {
+    const listDeploysResp = await fetch(`${NETLIFY_API}/sites/${siteId}/deploys?per_page=1`, {
+      headers: { Authorization: `Bearer ${config.token}` },
+    });
+    if (listDeploysResp.ok) {
+      const deploys = await readNetlifyJson(listDeploysResp);
+      if (Array.isArray(deploys) && deploys.length > 0) {
+        deploymentId = deploys[0].id;
+      }
+    }
+  }
+
+  const readyDeploy = deploymentId
+    ? await pollNetlifyDeploy(config, deploymentId)
+    : null;
+  const finalDeploy = readyDeploy || { ssl_url: serviceUrl, url: serviceUrl };
+  const initialUrl =
+    finalDeploy.ssl_url ||
+    finalDeploy.url ||
+    finalDeploy.deploy_ssl_url ||
+    finalDeploy.deploy_url ||
+    serviceUrl;
+
+  const link = await waitForReachableDeploymentUrl(
+    [
+      finalDeploy.ssl_url,
+      finalDeploy.url,
+      finalDeploy.deploy_ssl_url,
+      finalDeploy.deploy_url,
+      serviceUrl,
+    ].filter(Boolean) as string[],
+    { providerLabel: 'Netlify', timeoutMs: 5_000 },
+  );
+
+  return {
+    providerId: NETLIFY_PROVIDER_ID,
+    url: link.url || initialUrl || `https://${siteName}.netlify.app`,
+    deploymentId,
+    target: 'preview',
+    status: link.status,
+    statusMessage: link.statusMessage,
+    reachableAt: link.reachableAt,
+    providerMetadata: { siteId, serviceUrl: link.url || initialUrl || `https://${siteName}.netlify.app` },
+  };
+}
+
+async function createOrUpdateGitHubFile(
+  username: string,
+  repo: string,
+  token: string,
+  filePath: string,
+  content: Buffer | Uint8Array | string
+) {
+  const base64Content = Buffer.from(content).toString('base64');
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+  const url = `https://api.github.com/repos/${username}/${repo}/contents/${encodedPath}`;
+
+  let sha: string | undefined;
+  const getResp = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github.object+json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+  });
+  if (getResp.ok) {
+    const json = (await getResp.json()) as any;
+    sha = json.sha;
+  }
+
+  const putResp = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github.v3+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+    body: JSON.stringify({
+      message: `deploy: sync ${filePath}`,
+      content: base64Content,
+      ...(sha ? { sha } : {}),
+    }),
+  });
+
+  if (!putResp.ok) {
+    const errBody = (await putResp.json().catch(() => null)) as any;
+    throw new Error(errBody?.message || `Failed to upload ${filePath} to GitHub.`);
+  }
+}
+
+export async function deployToRender({
+  config,
+  files,
+  projectId,
+  priorMetadata,
+}: {
+  config: DeployConfig;
+  files: DeployFile[];
+  projectId: string;
+  priorMetadata?: JsonObject | undefined;
+}) {
+  if (!config?.token) {
+    throw new DeployError('Render API key is required.', 400);
+  }
+  if (!config?.githubToken) {
+    throw new DeployError('GitHub PAT is required.', 400);
+  }
+
+  // 1. Get user details from GitHub
+  const userResp = await fetch('https://api.github.com/user', {
+    headers: {
+      Authorization: `Bearer ${config.githubToken}`,
+      Accept: 'application/vnd.github.v3+json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+  });
+  if (!userResp.ok) {
+    const errText = await userResp.text();
+    throw new DeployError(`Failed to fetch GitHub user details: ${errText}`, 502);
+  }
+  const githubUser = (await userResp.json()) as any;
+  const username = githubUser.login;
+
+  // 2. Ensure GitHub repository exists
+  const yamlContent = `services:
+  - type: web
+    name: od-${projectId}
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: "."
+`;
+
+  // Add render.yaml to files array if not present
+  if (!files.some((f) => f.file === 'render.yaml')) {
+    files.push({
+      file: 'render.yaml',
+      data: yamlContent,
+      contentType: 'text/yaml',
+    });
+  }
+
+  // 3. Ensure GitHub repository exists
+  const repoName = `od-${projectId}`;
+  const repoUrl = `https://api.github.com/repos/${username}/${repoName}`;
+  const repoCheck = await fetch(repoUrl, {
+    headers: {
+      Authorization: `Bearer ${config.githubToken}`,
+      Accept: 'application/vnd.github.v3+json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+  });
+
+  if (repoCheck.status === 404) {
+    // Create the repository
+    const createResp = await fetch('https://api.github.com/user/repos', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.githubToken}`,
+        Accept: 'application/vnd.github.v3+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'Open-Design-Daemon',
+      },
+      body: JSON.stringify({
+        name: repoName,
+        private: false,
+        auto_init: true, // Automatically initialize with a README so we have a main branch
+      }),
+    });
+    if (!createResp.ok) {
+      const errText = await createResp.text();
+      throw new DeployError(`Failed to create GitHub repository: ${errText}`, 502);
+    }
+    // Wait a brief moment for repository initialization
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  } else if (!repoCheck.ok) {
+    const errText = await repoCheck.text();
+    throw new DeployError(`Failed to check GitHub repository: ${errText}`, 502);
+  }
+
+  // 4. Sync files to the GitHub repository using the GitHub API
+  for (const file of files) {
+    await createOrUpdateGitHubFile(username, repoName, config.githubToken, file.file, file.data);
+  }
+
+  // 5. Get Owner ID from Render
+  const RENDER_API = 'https://api.render.com/v1';
+  const ownersResp = await fetch(`${RENDER_API}/owners`, {
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      Accept: 'application/json',
+    },
+  });
+  if (!ownersResp.ok) {
+    const errText = await ownersResp.text();
+    throw new DeployError(`Failed to fetch Render owner details: ${errText}`, 502);
+  }
+  const owners = (await ownersResp.json()) as any[];
+  if (!Array.isArray(owners) || owners.length === 0) {
+    throw new DeployError('No owners found for Render API key.', 400);
+  }
+  const ownerId = owners[0].owner.id;
+
+  // 6. Find or Create Render static site service
+  let serviceId = priorMetadata?.serviceId;
+  let serviceUrl = priorMetadata?.serviceUrl;
+
+  const listResp = await fetch(`${RENDER_API}/services?limit=100&name=${repoName}`, {
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      Accept: 'application/json',
+    },
+  });
+  if (listResp.ok) {
+    const services = (await listResp.json()) as any[];
+    if (Array.isArray(services)) {
+      const existing = services.find((s) => {
+        const item = s.service || s;
+        return item.name === repoName && item.type === 'static_site';
+      });
+      if (existing) {
+        const item = existing.service || existing;
+        serviceId = item.id;
+        serviceUrl = item.serviceDetails?.url || item.url || `https://${repoName}.onrender.com`;
+      }
+    }
+  }
+
+  if (!serviceId) {
+    // Create new service
+    const createServiceResp = await fetch(`${RENDER_API}/services`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        type: 'static_site',
+        name: repoName,
+        ownerId,
+        repo: `https://github.com/${username}/${repoName}`,
+        branch: 'main',
+        autoDeploy: 'yes',
+        serviceDetails: {
+          buildCommand: '',
+          publishPath: '.',
+        },
+      }),
+    });
+    if (!createServiceResp.ok) {
+      const errText = await createServiceResp.text();
+      throw new DeployError(`Failed to create Render service: ${errText}`, 502);
+    }
+    const created = (await createServiceResp.json()) as any;
+    const item = created.service || created;
+    serviceId = item.id;
+    serviceUrl = item.serviceDetails?.url || item.url || `https://${repoName}.onrender.com`;
+  } else {
+    // Service already exists, trigger a fresh deploy
+    const triggerResp = await fetch(`${RENDER_API}/services/${serviceId}/deploys`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+    if (!triggerResp.ok) {
+      const errText = await triggerResp.text();
+      throw new DeployError(`Failed to trigger Render deploy: ${errText}`, 502);
+    }
+  }
+
+  // 7. Wait for URL to be reachable
+  const link = await waitForReachableDeploymentUrl([serviceUrl!], { providerLabel: 'Render', timeoutMs: 5_000 });
+
+  return {
+    providerId: RENDER_PROVIDER_ID,
+    url: link.url || serviceUrl,
+    deploymentId: serviceId,
+    target: 'preview',
+    status: link.status,
+    statusMessage: link.statusMessage,
+    reachableAt: link.reachableAt,
+    providerMetadata: { serviceId, serviceUrl },
+  };
+}
+
+export async function deployToRailway({
+  config,
+  files,
+  projectId,
+  priorMetadata,
+}: {
+  config: DeployConfig;
+  files: DeployFile[];
+  projectId: string;
+  priorMetadata?: JsonObject | undefined;
+}) {
+  if (!config?.token) {
+    throw new DeployError('Railway API token is required.', 400);
+  }
+  if (!config?.githubToken) {
+    throw new DeployError('GitHub PAT is required.', 400);
+  }
+
+  // 1. Get user details from GitHub
+  const userResp = await fetch('https://api.github.com/user', {
+    headers: {
+      Authorization: `Bearer ${config.githubToken}`,
+      Accept: 'application/vnd.github.v3+json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+  });
+  if (!userResp.ok) {
+    const errText = await userResp.text();
+    throw new DeployError(`Failed to fetch GitHub user details: ${errText}`, 502);
+  }
+  const githubUser = (await userResp.json()) as any;
+  const username = githubUser.login;
+
+  // 2. Ensure GitHub repository exists
+  const repoName = `od-${projectId}`;
+  const repoUrl = `https://api.github.com/repos/${username}/${repoName}`;
+  const repoCheck = await fetch(repoUrl, {
+    headers: {
+      Authorization: `Bearer ${config.githubToken}`,
+      Accept: 'application/vnd.github.v3+json',
+      'User-Agent': 'Open-Design-Daemon',
+    },
+  });
+
+  if (repoCheck.status === 404) {
+    // Create the repository
+    const createResp = await fetch('https://api.github.com/user/repos', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.githubToken}`,
+        Accept: 'application/vnd.github.v3+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'Open-Design-Daemon',
+      },
+      body: JSON.stringify({
+        name: repoName,
+        private: false,
+        auto_init: true,
+      }),
+    });
+    if (!createResp.ok) {
+      const errText = await createResp.text();
+      throw new DeployError(`Failed to create GitHub repository: ${errText}`, 502);
+    }
+    // Wait a brief moment for repository initialization
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  } else if (!repoCheck.ok) {
+    const errText = await repoCheck.text();
+    throw new DeployError(`Failed to check GitHub repository: ${errText}`, 502);
+  }
+
+  // Add a Staticfile to the files array if not present, so that Railway
+  // (Nixpacks/Railpack) instantly and reliably detects this as a static site!
+  if (!files.some((f) => f.file === 'Staticfile')) {
+    const staticfile = 'root: .\nindex_fallback: true\n';
+    files.push({
+      file: 'Staticfile',
+      data: staticfile,
+      contentType: 'text/plain',
+    });
+  }
+
+
+  // 3. Sync files to the GitHub repository using the GitHub API
+  for (const file of files) {
+    await createOrUpdateGitHubFile(username, repoName, config.githubToken, file.file, file.data);
+  }
+
+  // Helper to query Railway API
+  const RAILWAY_API = 'https://backboard.railway.com/graphql/v2';
+  async function queryRailway(query: string, variables: JsonObject = {}) {
+    const resp = await fetch(RAILWAY_API, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+    const result = (await resp.json().catch(() => null)) as any;
+    if (!resp.ok || result?.errors) {
+      const msg = result?.errors?.[0]?.message || `Railway API request failed with status ${resp.status}`;
+      const status = resp.status >= 400 ? resp.status : 502;
+      throw new DeployError(msg, status, result);
+    }
+    return result.data;
+  }
+
+  let railwayProjectId = priorMetadata?.railwayProjectId;
+  let environmentId = priorMetadata?.environmentId;
+  let serviceId = priorMetadata?.serviceId;
+  let serviceUrl = priorMetadata?.serviceUrl;
+
+  const railwayName = repoName.slice(0, 30);
+
+  // 4. Resolve or create Railway Project
+  if (!railwayProjectId) {
+    const listData = await queryRailway(`
+      query projects {
+        projects {
+          edges {
+            node {
+              id
+              name
+            }
+          }
+        }
+      }
+    `);
+    const existingProject = listData?.projects?.edges?.find(
+      (edge: any) => edge?.node?.name === railwayName
+    );
+    if (existingProject) {
+      railwayProjectId = existingProject.node.id;
+    }
+  }
+
+  if (!railwayProjectId) {
+    const createData = await queryRailway(`
+      mutation projectCreate($input: ProjectCreateInput!) {
+        projectCreate(input: $input) {
+          id
+          name
+        }
+      }
+    `, {
+      input: {
+        name: railwayName,
+      },
+    });
+    railwayProjectId = createData?.projectCreate?.id;
+  }
+
+  if (!railwayProjectId) {
+    throw new DeployError('Failed to create or resolve Railway project.', 502);
+  }
+
+  // 5. Fetch project environments to get the production environment ID
+  if (!environmentId) {
+    const envData = await queryRailway(`
+      query environments($projectId: String!) {
+        environments(projectId: $projectId) {
+          edges {
+            node {
+              id
+              name
+            }
+          }
+        }
+      }
+    `, { projectId: railwayProjectId });
+    const edges = envData?.environments?.edges || [];
+    const prodEnv = edges.find((edge: any) => edge?.node?.name === 'production') || edges[0];
+    environmentId = prodEnv?.node?.id;
+  }
+
+  if (!environmentId) {
+    throw new DeployError('Failed to resolve Railway project environment.', 502);
+  }
+
+  // 6. Fetch or create Railway Service linked to the repository
+  if (!serviceId) {
+    const serviceListData = await queryRailway(`
+      query project($id: String!) {
+        project(id: $id) {
+          services {
+            edges {
+              node {
+                id
+                name
+              }
+            }
+          }
+        }
+      }
+    `, { id: railwayProjectId });
+    const existingService = serviceListData?.project?.services?.edges?.find(
+      (edge: any) => edge?.node?.name === railwayName
+    );
+    if (existingService) {
+      serviceId = existingService.node.id;
+    }
+  }
+
+  if (!serviceId) {
+    const serviceCreateData = await queryRailway(`
+      mutation serviceCreate($input: ServiceCreateInput!) {
+        serviceCreate(input: $input) {
+          id
+          name
+        }
+      }
+    `, {
+      input: {
+        projectId: railwayProjectId,
+        name: railwayName,
+        source: {
+          repo: `${username}/${repoName}`,
+        },
+      },
+    });
+    serviceId = serviceCreateData?.serviceCreate?.id;
+  }
+
+  if (!serviceId) {
+    throw new DeployError('Failed to resolve or create Railway service.', 502);
+  }
+
+  // Trigger deployment to start the build programmatically
+  try {
+    await queryRailway(`
+      mutation serviceInstanceDeploy($serviceId: String!, $environmentId: String!) {
+        serviceInstanceDeploy(serviceId: $serviceId, environmentId: $environmentId)
+      }
+    `, {
+      serviceId,
+      environmentId,
+    });
+  } catch (err) {
+    // Some Railway accounts expose the newer V2 mutation first.
+    try {
+      await queryRailway(`
+        mutation serviceInstanceDeployV2($serviceId: String!, $environmentId: String!) {
+          serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId)
+        }
+      `, {
+        serviceId,
+        environmentId,
+      });
+    } catch (fallbackErr) {
+      console.error('Failed to trigger Railway deployment:', fallbackErr);
+    }
+  }
+
+  // 7. Resolve or generate Service Domain
+  if (!serviceUrl) {
+    let domainList: any[] = [];
+    try {
+      const domainsData = await queryRailway(`
+        query domains($projectId: String!, $environmentId: String!, $serviceId: String!) {
+          domains(
+            projectId: $projectId
+            environmentId: $environmentId
+            serviceId: $serviceId
+          ) {
+            serviceDomains {
+              id
+              domain
+            }
+          }
+        }
+      `, {
+        projectId: railwayProjectId,
+        environmentId,
+        serviceId,
+      });
+      domainList = domainsData?.domains?.serviceDomains || [];
+    } catch {
+      domainList = [];
+    }
+    if (domainList.length > 0) {
+      serviceUrl = `https://${domainList[0].domain}`;
+    }
+
+    if (!serviceUrl) {
+      try {
+        const domainCreateData = await queryRailway(`
+          mutation serviceDomainCreate($input: ServiceDomainCreateInput!) {
+            serviceDomainCreate(input: $input) {
+              id
+              domain
+            }
+          }
+        `, {
+          input: {
+            environmentId,
+            serviceId,
+          },
+        });
+        if (domainCreateData?.serviceDomainCreate?.domain) {
+          serviceUrl = `https://${domainCreateData.serviceDomainCreate.domain}`;
+        }
+      } catch (err) {
+        serviceUrl = `https://${repoName}.up.railway.app`;
+      }
+    }
+  }
+
+  if (!serviceUrl) {
+    serviceUrl = `https://${repoName}.up.railway.app`;
+  }
+
+  // 8. Wait for URL to be reachable
+  const link = await waitForReachableDeploymentUrl([serviceUrl], { providerLabel: 'Railway', timeoutMs: 5_000 });
+
+  return {
+    providerId: RAILWAY_PROVIDER_ID,
+    url: link.url || serviceUrl,
+    deploymentId: serviceId,
+    target: 'preview',
+    status: link.status,
+    statusMessage: link.statusMessage,
+    reachableAt: link.reachableAt,
+    providerMetadata: { railwayProjectId, environmentId, serviceId, serviceUrl },
   };
 }
 
