@@ -239,7 +239,9 @@ func (ma *ManagedAgent) buildChatRequest(task *TaskAssignment) daemon.ChatReques
 	message := task.Prompt
 
 	// 将继承上下文注入到 prompt 中（daemon 支持的传递方式）
-	if task.Context != nil && len(task.Context.Artifacts) > 0 {
+	// 不仅检查 Artifacts，也检查 Memory / Skills / Designs，
+	// 因为父任务即使没有 artifact 产出也可能有共享上下文需要传递。
+	if task.Context != nil && hasInheritanceContext(task.Context) {
 		message = buildInheritancePrompt(task.Prompt, task.Context)
 	}
 
@@ -250,6 +252,16 @@ func (ma *ManagedAgent) buildChatRequest(task *TaskAssignment) daemon.ChatReques
 		Designs:    firstOrEmpty(ma.Spec.Designs), // daemon 契约要求单个 string，发送第一个选中的设计系统
 		Stream:     true,
 	}
+}
+
+// hasInheritanceContext 检查是否存在任何有意义的继承上下文
+// 当父任务有工件、共享内存、继承技能或设计系统时返回 true
+func hasInheritanceContext(ctx *ContextSnapshot) bool {
+	return len(ctx.Artifacts) > 0 ||
+		len(ctx.Memory) > 0 ||
+		len(ctx.Skills) > 0 ||
+		len(ctx.Designs) > 0 ||
+		ctx.ParentTask != ""
 }
 
 // buildInheritancePrompt 将继承上下文信息注入到 prompt 文本中

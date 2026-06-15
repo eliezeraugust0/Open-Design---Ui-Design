@@ -145,29 +145,44 @@ func (c *Client) ChatSSE(ctx context.Context, req ChatRequest) (<-chan ChatEvent
 }
 
 // readSSE 解析 SSE 流
+// daemon 发送的标准 SSE 格式为两行结构：
+//
+//	event: <kind>
+//	data: <json_payload>
+//
+// 当前解析器先捕获 event: 行确定事件类型，再累积 data: 行，
+// 空行时把 SSE event kind 作为 ChatEvent.Type、data payload 作为 ChatEvent.Data。
 func (c *Client) readSSE(body io.ReadCloser, ch chan<- ChatEvent) {
 	defer body.Close()
 	defer close(ch)
 
 	scanner := bufio.NewScanner(body)
-	var eventBuf strings.Builder
+	// 增大 scanner buffer 以容纳较大的 data payload
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	var (
+		eventKind string
+		dataBuf   strings.Builder
+	)
 
 	for scanner.Scan() {
 		line := scanner.Text()
 
-		if strings.HasPrefix(line, "data: ") {
-			eventBuf.WriteString(strings.TrimPrefix(line, "data: "))
-			continue
-		}
-
-		if line == "" && eventBuf.Len() > 0 {
-			// 完整事件
-			var evt ChatEvent
-			if err := json.Unmarshal([]byte(eventBuf.String()), &evt); err != nil {
-				continue
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			eventKind = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			dataBuf.WriteString(strings.TrimPrefix(line, "data: "))
+		case line == "" && dataBuf.Len() > 0:
+			// 完整事件：event + data 发送完成
+			evt := ChatEvent{
+				Type: eventKind,
+				Data: json.RawMessage(dataBuf.String()),
 			}
 			ch <- evt
-			eventBuf.Reset()
+
+			eventKind = ""
+			dataBuf.Reset()
 
 			if evt.Type == "done" || evt.Type == "error" {
 				return
