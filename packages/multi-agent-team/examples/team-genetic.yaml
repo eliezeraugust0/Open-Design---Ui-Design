@@ -1,0 +1,60 @@
+# Genetic mode — multi-variant parallel generation + selection + crossover + mutation
+# Use case: design exploration with evolutionary optimization
+version: "1.0"
+team:
+  name: "genetic-hero-section"
+  mode: genetic
+
+  agents:
+    - id: variant_a
+      name: "Design Variant A"
+      role: "Generate hero design variant"
+      type: claude-code
+      skills: [hero-section]
+      designs: [minimal-light]
+      config:
+        temperature: 0.8  # Higher creativity for diversity
+
+    - id: variant_b
+      name: "Design Variant B"
+      role: "Generate alternative hero design"
+      type: codex
+      skills: [hero-section]
+      designs: [bold-corporate]
+      config:
+        temperature: 0.8
+
+    - id: variant_c
+      name: "Design Variant C"
+      role: "Generate third hero design option"
+      type: claude-code
+      skills: [hero-section, animation]
+      designs: [playful-startup]
+      config:
+        temperature: 0.9
+
+    - id: evaluator
+      name: "Design Evaluator"
+      role: "Score variants on visual quality, brand fit, conversion potential"
+      type: claude-code
+      skills: [design-review, conversion-optimization]
+      designs: [minimal-light]
+
+genetic:
+  population_size: 3
+  generations: 2
+  selection:
+    method: tournament
+    tournament_size: 2
+  crossover:
+    enabled: true
+    rate: 0.5
+  mutation:
+    enabled: true
+    rate: 0.2
+  fitness:
+    criteria:
+      - visual_quality
+      - brand_consistency
+      - conversion_potential
+      - accessibility

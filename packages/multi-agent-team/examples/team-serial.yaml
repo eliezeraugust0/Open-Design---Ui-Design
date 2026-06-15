@@ -1,0 +1,58 @@
+# Serial mode — pipeline stages, each stage's output feeds the next
+# Use case: linear workflow (research → wireframe → prototype → code)
+version: "1.0"
+team:
+  name: "serial-product-page"
+  mode: serial
+
+  agents:
+    - id: researcher
+      name: "Design Researcher"
+      role: "Analyze requirements and propose structure"
+      type: codex
+      skills: [design-research, competitive-analysis]
+
+    - id: architect
+      name: "Information Architect"
+      role: "Define content hierarchy and user flow"
+      type: claude-code
+      skills: [content-strategy, information-architecture]
+
+    - id: designer
+      name: "UI Designer"
+      role: "Create pixel-perfect visual design"
+      type: claude-code
+      skills: [ui-design, component-library]
+      designs: [minimal-light]
+
+    - id: developer
+      name: "Frontend Dev"
+      role: "Generate production HTML/CSS code"
+      type: codex
+      skills: [html-css, responsive]
+      designs: [minimal-light]
+
+pipeline:
+  stages:
+    - name: research
+      agent: researcher
+      depends_on: []
+      output_as: "research_findings"
+
+    - name: architecture
+      agent: architect
+      depends_on: [research]
+      input_from: "research_findings"
+      output_as: "content_structure"
+
+    - name: design
+      agent: designer
+      depends_on: [architecture]
+      input_from: "content_structure"
+      output_as: "visual_design"
+
+    - name: development
+      agent: developer
+      depends_on: [design]
+      input_from: "visual_design"
+      output_as: "production_code"

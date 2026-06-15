@@ -1,0 +1,28 @@
+# Parallel mode — all agents work on different dimensions concurrently
+# Use case: multi-perspective design (visual + copy + layout in parallel)
+version: "1.0"
+team:
+  name: "parallel-landing-page"
+  mode: parallel
+
+  agents:
+    - id: designer
+      name: "UI Designer"
+      role: "Visual design and layout"
+      type: claude-code
+      skills: [hero-section, pricing-table, faq-section]
+      designs: [minimal-light]
+
+    - id: writer
+      name: "Copywriter"
+      role: "UX copywriting and messaging"
+      type: codex
+      skills: [copywriting, microcopy]
+      designs: [minimal-light]
+
+    - id: frontend
+      name: "Frontend Dev"
+      role: "HTML/CSS implementation"
+      type: claude-code
+      skills: [tailwind-css, responsive-layout]
+      designs: [minimal-light]

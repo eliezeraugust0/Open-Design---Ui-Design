@@ -1,0 +1,63 @@
+# Hybrid mode — serial pipeline backbone + parallel execution within stages
+# Use case: complex project (landing page with research + design + dev)
+version: "1.0"
+team:
+  name: "hybrid-full-landing"
+  mode: hybrid
+
+  agents:
+    - id: competitor_researcher
+      name: "Competitive Researcher"
+      role: "Analyze competitor landing pages"
+      type: codex
+      skills: [competitive-analysis, web-research]
+
+    - id: audience_researcher
+      name: "Audience Researcher"
+      role: "Analyze target audience preferences"
+      type: codex
+      skills: [user-research, persona-building]
+
+    - id: designer
+      name: "Visual Designer"
+      role: "Design landing page layout and visuals"
+      type: claude-code
+      skills: [hero-section, pricing-table, testimonial-block]
+      designs: [minimal-light]
+
+    - id: copywriter
+      name: "Copywriter"
+      role: "Write compelling landing page copy"
+      type: codex
+      skills: [headline-copy, body-copy, social-proof]
+
+    - id: frontend
+      name: "Frontend Developer"
+      role: "Implement final HTML/CSS/JS"
+      type: claude-code
+      skills: [tailwind-css, responsive-layout, animation]
+      designs: [minimal-light]
+
+pipeline:
+  stages:
+    - name: research
+      parallel:
+        - agent: competitor_researcher
+        - agent: audience_researcher
+      depends_on: []
+      output_as: "research_findings"
+
+    - name: create
+      parallel:
+        - agent: designer
+        - agent: copywriter
+      depends_on: [research]
+      input_from: "research_findings"
+      output_as: "design_assets"
+
+    - name: develop
+      parallel:
+        - agent: frontend
+      depends_on: [create]
+      input_from: "design_assets"
+      output_as: "final_page"
