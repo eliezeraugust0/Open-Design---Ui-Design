@@ -7680,25 +7680,9 @@ export async function startServer({
             agentId: def.id,
           })
         : { resumeSessionId: null as string | null, newSessionId: undefined as string | undefined, isResuming: false, storedStablePromptHash: null as string | null };
-    const shouldSkipTranscript =
-      agentResumeCtx.isResuming ||
-      (
-        def.streamFormat === 'acp-json-rpc' &&
-        typeof acpResumeSessionId === 'string' &&
-        acpResumeSessionId.trim().length > 0
-      );
-    const userRequestPrompt = composeChatUserRequestForAgent(
-      message,
-      currentPrompt,
-      // Only trim to the latest turn when we are actually resuming an
-      // existing session. A create turn still sends the full transcript so
-      // a brand-new session (incl. first turn after another agent)
-      // is seeded with prior context.
-      { skipTranscript: shouldSkipTranscript },
-    );
-    const fullTranscriptUserRequestPrompt = shouldSkipTranscript
-      ? composeChatUserRequestForAgent(message, currentPrompt)
-      : userRequestPrompt;
+    let shouldSkipTranscript = false;
+    let userRequestPrompt = '';
+    let fullTranscriptUserRequestPrompt = '';
     // The stable instruction slice (daemon prompt + tool contract + system
     // prompt = design system / skills / memory) is identical across turns of
     // a conversation in the common case. A resumed Claude session already
@@ -7788,62 +7772,86 @@ export async function startServer({
         ? `\n\n${promptImagePaths.map((p) => `@${p}`).join(' ')}`
         : '',
     ].join('');
-    const composed = composeRunPrompt(userRequestPrompt);
-    const acpFreshSessionPrompt = shouldBuildAcpFreshSessionPrompt(def, shouldSkipTranscript)
-      ? composeRunPrompt(fullTranscriptUserRequestPrompt)
-      : undefined;
-    run.promptTelemetry = buildPromptStackTelemetry({
-      composedPrompt: composed,
-      sections: [
-        { kind: 'formOverride', content: formOverride },
-        // Phase 1 explicitly needs redactedContent for these aggregate prompts:
-        // they are the quickest way to inspect the system context sent to the
-        // model when diagnosing Langfuse traces.
-        { kind: 'daemonSystemPrompt', content: daemonSystemPrompt },
-        { kind: 'runtimeToolPrompt', content: runtimeToolPrompt },
-        { kind: 'researchCommandContract', content: researchCommandContract },
-        { kind: 'runContextPrompt', content: runContextPrompt },
-        { kind: 'browserUsePromptGuard', content: browserUsePromptGuard },
-        { kind: 'clientSystemPrompt', content: clientInstructionPrompt },
-        { kind: 'echoGuard', content: ECHO_GUARD },
-        { kind: 'userRequest', content: userRequestPrompt },
-        { kind: 'acpFreshSessionPrompt', content: acpFreshSessionPrompt },
-        { kind: 'skillPrompt', content: promptTelemetryParts?.skillPrompt },
-        {
-          kind: 'designSystemPrompt',
-          content: promptTelemetryParts?.designSystemPrompt,
-        },
-        {
-          kind: 'pluginStagePrompt',
-          content: promptTelemetryParts?.pluginStagePrompt,
-        },
-        { kind: 'cwdHint', content: cwdHint, metadata: cwd ? [cwd] : [] },
-        {
-          kind: 'linkedDirsHint',
-          content: linkedDirsHint,
-          metadata: linkedDirs,
-        },
-        {
-          kind: 'attachments',
-          content: attachmentHint,
-          metadata: safeAttachments,
-        },
-        {
-          kind: 'commentAttachments',
-          content: commentHint,
-          metadata: safeCommentAttachments,
-        },
-        {
-          kind: 'promptImagePaths',
-          content: promptImagePaths.join('\n'),
-          metadata: promptImagePaths,
-        },
-      ],
-    });
-    run.analyticsTelemetry = {
-      ...(run.analyticsTelemetry ?? {}),
-      promptBuildEndAt: Date.now(),
+    let composed = '';
+    let acpFreshSessionPrompt: string | undefined;
+    const refreshAcpPromptState = () => {
+      shouldSkipTranscript =
+        agentResumeCtx.isResuming ||
+        (
+          def.streamFormat === 'acp-json-rpc' &&
+          typeof acpResumeSessionId === 'string' &&
+          acpResumeSessionId.trim().length > 0
+        );
+      userRequestPrompt = composeChatUserRequestForAgent(
+        message,
+        currentPrompt,
+        // Only trim to the latest turn when we are actually resuming an
+        // existing session. A create turn still sends the full transcript so
+        // a brand-new session (incl. first turn after another agent)
+        // is seeded with prior context.
+        { skipTranscript: shouldSkipTranscript },
+      );
+      fullTranscriptUserRequestPrompt = shouldSkipTranscript
+        ? composeChatUserRequestForAgent(message, currentPrompt)
+        : userRequestPrompt;
+      composed = composeRunPrompt(userRequestPrompt);
+      acpFreshSessionPrompt = shouldBuildAcpFreshSessionPrompt(def, shouldSkipTranscript)
+        ? composeRunPrompt(fullTranscriptUserRequestPrompt)
+        : undefined;
+      run.promptTelemetry = buildPromptStackTelemetry({
+        composedPrompt: composed,
+        sections: [
+          { kind: 'formOverride', content: formOverride },
+          // Phase 1 explicitly needs redactedContent for these aggregate prompts:
+          // they are the quickest way to inspect the system context sent to the
+          // model when diagnosing Langfuse traces.
+          { kind: 'daemonSystemPrompt', content: daemonSystemPrompt },
+          { kind: 'runtimeToolPrompt', content: runtimeToolPrompt },
+          { kind: 'researchCommandContract', content: researchCommandContract },
+          { kind: 'runContextPrompt', content: runContextPrompt },
+          { kind: 'browserUsePromptGuard', content: browserUsePromptGuard },
+          { kind: 'clientSystemPrompt', content: clientInstructionPrompt },
+          { kind: 'echoGuard', content: ECHO_GUARD },
+          { kind: 'userRequest', content: userRequestPrompt },
+          { kind: 'acpFreshSessionPrompt', content: acpFreshSessionPrompt },
+          { kind: 'skillPrompt', content: promptTelemetryParts?.skillPrompt },
+          {
+            kind: 'designSystemPrompt',
+            content: promptTelemetryParts?.designSystemPrompt,
+          },
+          {
+            kind: 'pluginStagePrompt',
+            content: promptTelemetryParts?.pluginStagePrompt,
+          },
+          { kind: 'cwdHint', content: cwdHint, metadata: cwd ? [cwd] : [] },
+          {
+            kind: 'linkedDirsHint',
+            content: linkedDirsHint,
+            metadata: linkedDirs,
+          },
+          {
+            kind: 'attachments',
+            content: attachmentHint,
+            metadata: safeAttachments,
+          },
+          {
+            kind: 'commentAttachments',
+            content: commentHint,
+            metadata: safeCommentAttachments,
+          },
+          {
+            kind: 'promptImagePaths',
+            content: promptImagePaths.join('\n'),
+            metadata: promptImagePaths,
+          },
+        ],
+      });
+      run.analyticsTelemetry = {
+        ...(run.analyticsTelemetry ?? {}),
+        promptBuildEndAt: Date.now(),
+      };
     };
+    refreshAcpPromptState();
     let configuredAgentEnv = {};
     try {
       const appConfig = await readAppConfig(RUNTIME_DATA_DIR);
@@ -8918,6 +8926,7 @@ export async function startServer({
         acpStoredSession = latestAcpStoredSession;
         acpStoredSessionConfigId = latestAcpStoredSession?.modelConfigId ?? null;
         acpResumeSessionId = resolveCompatibleAcpResumeSession(latestAcpStoredSession);
+        refreshAcpPromptState();
       }
     }
 
