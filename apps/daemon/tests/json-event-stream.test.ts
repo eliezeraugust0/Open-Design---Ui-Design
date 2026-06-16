@@ -197,6 +197,67 @@ test('gemini stream emits init text and usage events', () => {
   ]);
 });
 
+test('kimi stream emits OpenAI-style tool calls, tool results, and assistant text', () => {
+  const { events, handler } = collectEvents('kimi');
+
+  handler.feed(
+    JSON.stringify({
+      role: 'assistant',
+      tool_calls: [
+        {
+          type: 'function',
+          id: 'tool-1',
+          function: {
+            name: 'Write',
+            arguments: '{"path":"index.html","content":"<html></html>"}',
+          },
+        },
+      ],
+    }) +
+    '\n' +
+    JSON.stringify({
+      role: 'tool',
+      tool_call_id: 'tool-1',
+      content: 'Wrote 13 bytes to index.html',
+    }) +
+    '\n' +
+    JSON.stringify({
+      role: 'assistant',
+      content: 'Done.',
+    }) +
+    '\n' +
+    JSON.stringify({
+      role: 'meta',
+      type: 'session.resume_hint',
+      session_id: 'session-1',
+      content: 'To resume this session: kimi -r session-1',
+    }) +
+    '\n',
+  );
+
+  assert.deepEqual(events, [
+    {
+      type: 'tool_use',
+      id: 'tool-1',
+      name: 'Write',
+      input: {
+        path: 'index.html',
+        content: '<html></html>',
+      },
+    },
+    {
+      type: 'tool_result',
+      toolUseId: 'tool-1',
+      content: 'Wrote 13 bytes to index.html',
+      isError: false,
+    },
+    {
+      type: 'text_delta',
+      delta: 'Done.',
+    },
+  ]);
+});
+
 test('gemini stream handles real stream-json user, tool, and error frames', () => {
   const { events, handler } = collectEvents('gemini');
 
@@ -1048,9 +1109,40 @@ test('codex json stream emits status text and usage events', () => {
 
   assert.deepEqual(events, [
     { type: 'status', label: 'initializing' },
-    { type: 'status', label: 'running' },
+    { type: 'status', label: 'thinking' },
     { type: 'text_delta', delta: 'hello' },
     { type: 'usage', usage: { input_tokens: 12, output_tokens: 3, cached_read_tokens: 4 } },
+  ]);
+});
+
+test('codex json stream emits thinking status and reasoning token usage', () => {
+  const { events, handler } = collectEvents('codex');
+
+  handler.feed(
+    JSON.stringify({ type: 'turn.started' }) + '\n' +
+    JSON.stringify({
+      type: 'turn.completed',
+      usage: {
+        input_tokens: 12,
+        cached_input_tokens: 4,
+        output_tokens: 3,
+        reasoning_output_tokens: 8,
+      },
+    }) +
+    '\n',
+  );
+
+  assert.deepEqual(events, [
+    { type: 'status', label: 'thinking' },
+    {
+      type: 'usage',
+      usage: {
+        input_tokens: 12,
+        output_tokens: 3,
+        thought_tokens: 8,
+        cached_read_tokens: 4,
+      },
+    },
   ]);
 });
 
@@ -1459,7 +1551,7 @@ test('codex json stream treats reconnect errors as status warnings not fatal (re
 
   assert.deepEqual(events, [
     { type: 'status', label: 'initializing' },
-    { type: 'status', label: 'running' },
+    { type: 'status', label: 'thinking' },
     { type: 'status', label: 'Reconnecting... 2/5 (timeout waiting for child process to exit)' },
     { type: 'text_delta', delta: 'OK' },
     { type: 'usage', usage: { input_tokens: 5, output_tokens: 2, cached_read_tokens: 0 } },
@@ -1482,7 +1574,7 @@ test('codex json stream treats stream disconnect reconnect errors as status warn
 
   assert.deepEqual(events, [
     { type: 'status', label: 'initializing' },
-    { type: 'status', label: 'running' },
+    { type: 'status', label: 'thinking' },
     {
       type: 'status',
       label: 'Reconnecting... 2/5 (stream disconnected before completion: Connection reset by peer (os error 54))',
