@@ -1178,6 +1178,9 @@ function AppInner() {
     (agentId: string, choice: { model?: string; reasoning?: string; serviceTier?: string }) => {
       const prev = config.agentModels?.[agentId] ?? {};
       const merged = { ...prev, ...choice };
+      if (choice.serviceTier === undefined) {
+        delete merged.serviceTier;
+      }
       const nextAgentModels = {
         ...(config.agentModels ?? {}),
         [agentId]: merged,
