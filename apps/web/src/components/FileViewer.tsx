@@ -7148,8 +7148,12 @@ function HtmlViewer({
     }
   }
 
-  async function retryDeploymentLink() {
-    const current = (deployResult?.providerId === deployProviderId ? deployResult : null) || (deployment?.providerId === deployProviderId ? deployment : null);
+  async function retryDeploymentLink(targetProviderId?: WebDeployProviderId) {
+    const providerId = targetProviderId || deployProviderId;
+    const current =
+      (deployResult?.providerId === providerId ? deployResult : null) ||
+      (deployment?.providerId === providerId ? deployment : null) ||
+      deploymentsByProvider[providerId];
     if (!current?.id) return;
     setDeployError(null);
     setDeployPhase('preparing-link');
@@ -10002,7 +10006,7 @@ function HtmlViewer({
                         className="viewer-action"
                         disabled={deployPhase === 'preparing-link'}
                         onClick={() => {
-                          void retryDeploymentLink();
+                          void retryDeploymentLink(latestSocialShareDeployment?.providerId);
                         }}
                       >
                         {deployPhase === 'preparing-link'
@@ -10047,7 +10051,7 @@ function HtmlViewer({
                                     className="viewer-action"
                                     disabled={deployPhase === 'preparing-link'}
                                     onClick={() => {
-                                      void retryDeploymentLink();
+                                      void retryDeploymentLink(latestSocialShareDeployment?.providerId);
                                     }}
                                   >
                                     {deployPhase === 'preparing-link'
