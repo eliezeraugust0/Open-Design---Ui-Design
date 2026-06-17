@@ -7,6 +7,10 @@
 // surface by lifting its plugin orchestration up here so the prompt
 // textarea can live centered in the hero.
 
+// localStorage key for persisting the home prompt draft across workspace-tab
+// switches. The draft is saved on every keystroke and cleared on submit.
+const HOME_PROMPT_DRAFT_KEY = 'od:home-prompt-draft';
+
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Dialog, DialogFooter, DialogTitle } from '@open-design/components';
 import type {
@@ -297,7 +301,33 @@ export function HomeView({
   }, []);
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [mcpLoading, setMcpLoading] = useState(true);
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(() => {
+    try {
+      return window.localStorage.getItem(HOME_PROMPT_DRAFT_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  // Single source of truth for draft persistence. Every code path that
+  // mutates the visible prompt (handlePromptChange, plugin handoffs,
+  // picker/context actions, clearActivePlugin) routes through `setPrompt`,
+  // so a single effect that mirrors `prompt` to localStorage covers them
+  // all. The successful-submit path is the one exception: it intentionally
+  // does not touch the React `prompt` state (the composer keeps the user's
+  // last text so they can refine it), so it has its own dedicated
+  // `localStorage.removeItem` call below — the effect wouldn't otherwise
+  // observe the submission.
+  useEffect(() => {
+    try {
+      if (prompt) {
+        window.localStorage.setItem(HOME_PROMPT_DRAFT_KEY, prompt);
+      } else {
+        window.localStorage.removeItem(HOME_PROMPT_DRAFT_KEY);
+      }
+    } catch {
+      // Storage may be unavailable in privacy modes.
+    }
+  }, [prompt]);
   const [promptEditedByUser, setPromptEditedByUser] = useState(false);
   const examplePromptInfoRef = useRef<ExamplePromptInfo | null>(null);
   const handleExamplePromptStatusChange = useCallback((info: ExamplePromptInfo | null) => {
@@ -1548,6 +1578,20 @@ export function HomeView({
     setSelectedPluginContexts([]);
     setSelectedMcpContexts([]);
     setSelectedConnectorContexts([]);
+    // Consume the persisted draft so the next HomeView mount comes back
+    // empty. The centralized useEffect above mirrors `prompt` to
+    // localStorage, but it only fires on state change. The successful
+    // submit path here intentionally does NOT mutate `prompt` (the
+    // composer keeps the user's last text so they can refine it without
+    // re-typing), so the effect would not otherwise observe the
+    // submission. We need a dedicated cleanup that removes the key
+    // outright — the second of the two options Siri-Ray offered on
+    // PR #4271 round-2.
+    try {
+      window.localStorage.removeItem(HOME_PROMPT_DRAFT_KEY);
+    } catch {
+      // Storage may be unavailable in privacy modes.
+    }
   }
 
   return (
