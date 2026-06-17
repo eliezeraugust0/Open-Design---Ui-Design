@@ -6963,10 +6963,14 @@ function HtmlViewer({
 
   async function openSocialShareFlow() {
     setDeployMenuOpen(false);
-    const providerWithDeployment = DEPLOY_PROVIDER_OPTIONS.find(
+    const hasDeployments = DEPLOY_PROVIDER_OPTIONS.some(
       (option) => deploymentsByProvider[option.id]?.url?.trim(),
-    )?.id;
-    await openDeployModal(providerWithDeployment ?? deployProviderId, 'social-share');
+    );
+    if (hasDeployments) {
+      setSocialShareModalOpen(true);
+    } else {
+      await openDeployModal(deployProviderId, 'social-share');
+    }
   }
 
   async function changeDeployProvider(nextProviderId: WebDeployProviderId) {
