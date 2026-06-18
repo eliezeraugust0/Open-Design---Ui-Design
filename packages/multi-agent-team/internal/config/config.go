@@ -2,6 +2,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 
 	"gopkg.in/yaml.v3"
@@ -27,7 +28,7 @@ type TeamConfig struct {
 // Team 团队定义
 type Team struct {
 	Name   string      `yaml:"name"`
-	Mode   string      `yaml:"mode"` // parallel | serial | genetic | inheritance | hybrid
+	Mode   string      `yaml:"mode"` // 当前仅支持 "inheritance"
 	Agents []AgentSpec `yaml:"agents"`
 }
 
@@ -52,6 +53,11 @@ func Load(path string) (*TeamConfig, error) {
 
 // Validate 校验配置合法性
 func (c *TeamConfig) Validate() error {
+	// 模式校验：当前仅支持 inheritance
+	supportedModes := map[string]bool{"inheritance": true}
+	if !supportedModes[c.Team.Mode] {
+		return &ValidationError{fmt.Sprintf("unsupported mode %q — current release only supports inheritance", c.Team.Mode)}
+	}
 	if len(c.Team.Agents) == 0 {
 		return &ValidationError{"team must have at least one agent"}
 	}
