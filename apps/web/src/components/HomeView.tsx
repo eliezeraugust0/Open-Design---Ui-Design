@@ -1877,6 +1877,7 @@ function homeHeroChipLabelForId(chipId: string, t: ReturnType<typeof useI18n>['t
     case 'prototype': return t('homeHero.chip.prototype');
     case 'live-artifact': return t('homeHero.chip.liveArtifact');
     case 'deck': return t('homeHero.chip.deck');
+    case 'diagram': return t('homeHero.chip.diagram');
     case 'image': return t('homeHero.chip.image');
     case 'video': return t('homeHero.chip.video');
     case 'hyperframes': return t('homeHero.chip.hyperframes');
@@ -1934,7 +1935,7 @@ function stripArtifactFooterInputs(
 }
 
 function footerInputNamesForChip(chipId: string | null): string[] {
-  if (chipId === 'prototype' || chipId === 'deck') return ['designSystem'];
+  if (chipId === 'prototype' || chipId === 'deck' || chipId === 'diagram') return ['designSystem'];
   if (chipId === 'image' || chipId === 'video') return ['designSystem'];
   // hyperframes / audio surface no pre-flight settings — the agent asks for
   // ratio / duration / model / audio kind via question-form during the run.
