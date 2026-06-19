@@ -1738,6 +1738,28 @@ function openCodeOutdatedCliDetail(output: string): string | null {
     : null;
 }
 
+// Issue #4514: OpenCode resolves custom-provider config such as
+// `baseURL: "{env:MY_VAR}"` at runtime. When the referenced env var is not
+// visible to the daemon — common when Open Design is launched from Finder or
+// the desktop icon, which doesn't source the shell profile that exports it —
+// the placeholder collapses to empty and OpenCode fails with a cryptic
+// "fetch() URL is invalid". Turn that bare error into an actionable hint.
+// Exported for unit coverage.
+export const OPENCODE_MISSING_PROVIDER_ENV_DETAIL =
+  'OpenCode could not build a valid provider URL ("fetch() URL is invalid"). ' +
+  'This usually means a custom-provider {env:...} placeholder in your opencode.jsonc ' +
+  '(for example baseURL: "{env:MY_PROVIDER_BASE_URL}") resolved to empty because the ' +
+  'environment variable is not visible to Open Design. Launching from Finder or the desktop ' +
+  'icon does not load your shell profile, so variables exported in .zshrc/.zprofile are absent. ' +
+  'Launch Open Design from a terminal where those variables are exported, or set literal values ' +
+  'in opencode.jsonc instead of {env:...} placeholders.';
+
+export function openCodeMissingProviderEnvDetail(output: string): string | null {
+  return /fetch\(\)\s*url\s*is\s*invalid/iu.test(output)
+    ? OPENCODE_MISSING_PROVIDER_ENV_DETAIL
+    : null;
+}
+
 interface AgentSpawnHandle {
   child: ReturnType<typeof spawn>;
   acpSession?: {
@@ -2319,6 +2341,25 @@ async function testAgentConnectionInternal(
             model,
             agentName: def.name,
             detail: outdatedCliDetail,
+            diagnostics: buildDiagnostics({
+              phase: 'spawn',
+              exitCode: winner.code,
+              signal: winner.signal,
+            }),
+          };
+        }
+        const missingEnvDetail = openCodeMissingProviderEnvDetail(rawDetail);
+        if (missingEnvDetail) {
+          console.warn(
+            `[test:agent] ${def.name} → missing_provider_env: ${redactSecrets(rawDetail)}`,
+          );
+          return {
+            ok: false,
+            kind: 'agent_spawn_failed',
+            latencyMs,
+            model,
+            agentName: def.name,
+            detail: missingEnvDetail,
             diagnostics: buildDiagnostics({
               phase: 'spawn',
               exitCode: winner.code,
