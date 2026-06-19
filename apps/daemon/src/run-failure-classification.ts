@@ -451,10 +451,11 @@ export function classifyRunFailure(
   }
 
   if (errorCode === 'RATE_LIMITED' || serviceFailure === 'RATE_LIMITED') {
-    const retryable = retryableHint ?? !isHardQuotaText(text);
+    const hardQuota = isHardQuotaText(text);
+    const retryable = hardQuota ? false : (retryableHint ?? true);
     return classification(
       'rate_limit',
-      isHardQuotaText(text) ? 'hard_quota' : 'rate_limit_429',
+      hardQuota ? 'hard_quota' : 'rate_limit_429',
       'session_init',
       retryable,
       retryable ? 'retry' : 'none',
