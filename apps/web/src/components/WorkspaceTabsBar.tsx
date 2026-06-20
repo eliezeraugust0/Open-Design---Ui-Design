@@ -902,8 +902,6 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
       <div className="app-chrome-traffic-space workspace-tabs-traffic" aria-hidden />
       <div
         className={`workspace-tabs-strip${tabsOverflowing ? ' is-overflowing' : ''}`}
-        role="tablist"
-        aria-label="Open workspaces"
         ref={stripRef}
         onDragOver={handleStripDragOver}
         onDrop={handleStripDrop}
@@ -931,7 +929,6 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
               key={tab.id}
               className={`workspace-tab${active ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${draggingTabId === tab.id ? ' is-dragging' : ''}${dragOverClass}`}
               data-workspace-tab-id={tab.id}
-              role="presentation"
               draggable={!isPinned && state.tabs.length > 1}
               onDragStart={(event) => handleTabDragStart(tab.id, event)}
               onDragEnd={handleTabDragEnd}
@@ -941,8 +938,8 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
               <button
                 type="button"
                 className="workspace-tab__main"
-                role="tab"
-                aria-selected={active}
+                role="button"
+                aria-pressed={active}
                 aria-describedby={hoverPreview?.tabId === tab.id ? 'workspace-tab-preview' : undefined}
                 aria-label={`${display.title}${display.meta ? `, ${display.meta}` : ''}`}
                 onClick={() => openTab(tab)}

@@ -132,6 +132,10 @@ function dispatchDragEvent(
   fireEvent(element, event);
 }
 
+function getWorkspaceTabs() {
+  return screen.getAllByRole('button').filter((button) => button.hasAttribute('aria-pressed'));
+}
+
 describe('WorkspaceTabsBar navigation semantics', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -148,14 +152,14 @@ describe('WorkspaceTabsBar navigation semantics', () => {
       <WorkspaceTabsBar route={{ kind: 'home', view: 'home' }} projects={[project]} />,
     );
 
-    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(getWorkspaceTabs()).toHaveLength(1);
 
     // Clicking 'New tab' when a Home tab already exists should activate the existing Home tab
     fireEvent.click(screen.getByRole('button', { name: 'New tab' }));
     fireEvent.click(screen.getByRole('button', { name: 'New tab' }));
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels.filter((label) => label.includes('Home'))).toHaveLength(1);
     });
 
@@ -163,7 +167,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     rerender(<WorkspaceTabsBar route={{ ...projectRoute }} projects={[project]} />);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(2);
       expect(labels.some((label) => label.includes('Home'))).toBe(true);
       expect(labels.some((label) => label.includes('Project Alpha'))).toBe(true);
@@ -173,7 +177,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     rerender(<WorkspaceTabsBar route={{ kind: 'home', view: 'home' }} projects={[project]} />);
 
     await waitFor(() => {
-      const tabs = screen.getAllByRole('tab');
+      const tabs = getWorkspaceTabs();
       const labels = tabs.map((tab) => tab.textContent ?? '');
       // Expect that we still have 2 tabs (Home and Project Alpha)
       expect(tabs).toHaveLength(2);
@@ -192,7 +196,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     );
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels.some((label) => label.includes('Welcome'))).toBe(true);
     });
 
@@ -207,7 +211,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     );
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels.some((label) => label.includes('Welcome'))).toBe(false);
       expect(labels.some((label) => label.includes('Home'))).toBe(true);
       expect(labels.some((label) => label.includes('Project Alpha'))).toBe(true);
@@ -218,7 +222,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     const { rerender } = render(
       <WorkspaceTabsBar route={{ kind: 'home', view: 'home' }} projects={[project]} />,
     );
-    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(getWorkspaceTabs()).toHaveLength(1);
 
     const sections: Array<{ view: 'projects' | 'tasks' | 'design-systems' | 'plugins' | 'integrations'; label: string }> = [
       { view: 'projects', label: 'Projects' },
@@ -231,7 +235,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     for (const section of sections) {
       rerender(<WorkspaceTabsBar route={{ kind: 'home', view: section.view }} projects={[project]} />);
       await waitFor(() => {
-        const tabs = screen.getAllByRole('tab');
+        const tabs = getWorkspaceTabs();
         // Exactly one tab the whole time — the section just switches the view.
         expect(tabs).toHaveLength(1);
         expect(tabs[0]?.textContent ?? '').toContain(section.label);
@@ -247,7 +251,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
       <WorkspaceTabsBar route={{ kind: 'home', view: 'design-systems' }} projects={[project]} />,
     );
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(1);
       expect(labels[0]).toContain('Design systems');
     });
@@ -256,7 +260,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     // not replace the entry tab.
     rerender(<WorkspaceTabsBar route={{ ...projectRoute }} projects={[project]} />);
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(2);
       expect(labels.some((label) => label.includes('Design systems'))).toBe(true);
       expect(labels.some((label) => label.includes('Project Alpha'))).toBe(true);
@@ -265,7 +269,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     // Switching to another section keeps the SAME entry tab and the project tab.
     rerender(<WorkspaceTabsBar route={{ kind: 'home', view: 'tasks' }} projects={[project]} />);
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(2);
       expect(labels.some((label) => label.includes('Automations'))).toBe(true);
       expect(labels.some((label) => label.includes('Project Alpha'))).toBe(true);
@@ -285,7 +289,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     );
     render(<WorkspaceTabsBar route={{ kind: 'home', view: 'projects' }} projects={[project]} />);
     await waitFor(() => {
-      const tabs = screen.getAllByRole('tab');
+      const tabs = getWorkspaceTabs();
       expect(tabs).toHaveLength(1);
       expect(tabs[0]?.textContent ?? '').toContain('Projects');
     });
@@ -297,7 +301,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     openWorkspaceTab({ ...projectRoute });
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(2);
       expect(labels.some((label) => label.includes('Home'))).toBe(true);
       expect(labels.some((label) => label.includes('Project Alpha'))).toBe(true);
@@ -328,7 +332,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     // Restoring a Home-less saved workspace immediately mints the permanent
     // Home tab pinned leftmost — Project Alpha sits to its right.
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toEqual([
         expect.stringContaining('Home'),
         expect.stringContaining('Project Alpha'),
@@ -339,7 +343,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     rerender(<WorkspaceTabsBar route={{ kind: 'home', view: 'home' }} projects={[project]} />);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(2);
       expect(labels.filter((label) => label.includes('Home'))).toHaveLength(1);
       expect(labels.filter((label) => label.includes('Project Alpha'))).toHaveLength(1);
@@ -381,7 +385,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     render(<WorkspaceTabsBar route={{ ...projectRoute }} projects={[project, projectBeta]} />);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toEqual([
         expect.stringContaining('Home'),
         expect.stringContaining('Project Alpha'),
@@ -417,7 +421,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     render(<WorkspaceTabsBar route={{ kind: 'home', view: 'home' }} projects={[project]} />);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       // Expect that the duplicate Home tabs are deduplicated to exactly one Home tab
       expect(labels.filter((label) => label.includes('Home'))).toHaveLength(1);
     });
@@ -428,9 +432,9 @@ describe('WorkspaceTabsBar navigation semantics', () => {
 
     // The Home tab is pinned leftmost and has no close affordance, so there is
     // no way to remove the last remaining tab.
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close Home' })).toBeNull();
 
-    const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+    const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
     expect(labels).toHaveLength(1);
     expect(labels[0]).toContain('Home');
   });
@@ -439,7 +443,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     render(<WorkspaceTabsBar route={{ ...projectRoute }} projects={[project]} />);
 
     await waitFor(() => {
-      expect(screen.getAllByRole('tab')).toHaveLength(2);
+      expect(getWorkspaceTabs()).toHaveLength(2);
     });
 
     const closeProjectTab = screen.getByRole('button', { name: 'Close Project Alpha' });
@@ -452,7 +456,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     fireEvent.click(closeProjectTab);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(1);
       expect(labels[0]).toContain('Home');
     });
@@ -468,7 +472,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
 
     expect(allowedDefault).toBe(false);
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(2);
       expect(labels.some((label) => label.includes('Home'))).toBe(true);
       expect(labels.some((label) => label.includes('Project Alpha'))).toBe(true);
@@ -492,7 +496,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     expect(allowedDefault).toBe(true);
     // Home is always pinned leftmost, so the project route renders Home + the
     // project tab. The deferred shortcut must not add or change tabs.
-    const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+    const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
     expect(labels).toEqual([
       expect.stringContaining('Home'),
       expect.stringContaining('Project Alpha'),
@@ -535,7 +539,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
 
     expect(allowedDefault).toBe(false);
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toHaveLength(1);
       expect(labels[0]).toContain('Home');
     });
@@ -656,10 +660,10 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     render(<WorkspaceTabsBar route={{ kind: 'home', view: 'home' }} projects={[project]} />);
 
     await waitFor(() => {
-      expect(screen.getAllByRole('tab')).toHaveLength(2);
+      expect(getWorkspaceTabs()).toHaveLength(2);
     });
 
-    const projectTab = screen.getAllByRole('tab').find((tab) =>
+    const projectTab = getWorkspaceTabs().find((tab) =>
       (tab.textContent ?? '').includes('Project Alpha'),
     ) as HTMLElement;
     mockTabRect(projectTab, 32, 148);
@@ -716,7 +720,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     render(<WorkspaceTabsBar route={{ ...projectRoute }} projects={[project, projectBeta]} />);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toEqual([
         expect.stringContaining('Home'),
         expect.stringContaining('Project Alpha'),
@@ -727,7 +731,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     // Dragging a project tab onto Home's left edge must not place anything
     // before Home. Home is the permanent, pinned-leftmost tab; the drop should
     // resolve to "after Home" so Home stays first.
-    const [homeTab, , betaTab] = screen.getAllByRole('tab');
+    const [homeTab, , betaTab] = getWorkspaceTabs();
     mockTabRect(homeTab! as HTMLElement, 0);
     const dataTransfer = createDataTransfer();
     fireEvent.dragStart(betaTab!, { dataTransfer });
@@ -735,7 +739,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     dispatchDragEvent(homeTab! as HTMLElement, 'dragover', dataTransfer, 10);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toEqual([
         expect.stringContaining('Home'),
         expect.stringContaining('Project Beta'),
@@ -747,7 +751,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     fireEvent.dragEnd(betaTab!, { dataTransfer });
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toEqual([
         expect.stringContaining('Home'),
         expect.stringContaining('Project Beta'),
@@ -808,7 +812,7 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     render(<WorkspaceTabsBar route={{ ...projectRoute }} projects={[project, projectBeta]} />);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toEqual([
         expect.stringContaining('Home'),
         expect.stringContaining('Project Alpha'),
@@ -816,14 +820,14 @@ describe('WorkspaceTabsBar navigation semantics', () => {
       ]);
     });
 
-    const [, alphaTab, betaTab] = screen.getAllByRole('tab');
+    const [, alphaTab, betaTab] = getWorkspaceTabs();
     mockTabRect(alphaTab! as HTMLElement, 100);
     const dataTransfer = createDataTransfer();
     fireEvent.dragStart(betaTab!, { dataTransfer });
     dispatchDragEvent(alphaTab! as HTMLElement, 'dragover', dataTransfer, 110);
 
     await waitFor(() => {
-      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      const labels = getWorkspaceTabs().map((tab) => tab.textContent ?? '');
       expect(labels).toEqual([
         expect.stringContaining('Home'),
         expect.stringContaining('Project Beta'),
