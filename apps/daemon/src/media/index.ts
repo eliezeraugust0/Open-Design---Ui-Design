@@ -723,6 +723,11 @@ export async function generateMedia(args: {
       bytes = result.bytes;
       providerNote = result.providerNote;
       suggestedExt = result.suggestedExt;
+    } else if (def.provider === 'comfyui' && surface === 'image') {
+      const result = await renderComfyUIImage(ctx, credentials);
+      bytes = result.bytes;
+      providerNote = result.providerNote;
+      suggestedExt = result.suggestedExt;
     } else {
       // No real renderer wired up for this (provider, surface). Gate the
       // stub fallback behind OD_MEDIA_ALLOW_STUBS so release builds don't
@@ -3720,6 +3725,127 @@ async function renderFalVideo(ctx: MediaContext, credentials: ProviderConfig, on
     bytes,
     providerNote: `fal/${endpoint} · ${aspectRatio}${durationPart} · ${bytes.length} bytes`,
     suggestedExt: '.mp4',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Provider: ComfyUI — local JSON workflow server.
+//
+// Submits a minimal txt2img SDXL workflow to /prompt, polls /history until
+// outputs appear, then fetches the image from /view. No API key needed;
+// baseUrl defaults to http://127.0.0.1:8188 (standard ComfyUI default).
+// ---------------------------------------------------------------------------
+
+async function renderComfyUIImage(ctx: MediaContext, credentials: ProviderConfig): Promise<RenderResult> {
+  const baseUrl = (credentials.baseUrl || 'http://127.0.0.1:8188').replace(/\/$/, '');
+
+  const workflow: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
+    '3': {
+      class_type: 'KSampler',
+      inputs: {
+        seed: Math.floor(Math.random() * 2147483647),
+        steps: 20,
+        cfg: 7,
+        sampler_name: 'euler',
+        scheduler: 'normal',
+        denoise: 1,
+        model: ['4', 0],
+        positive: ['6', 0],
+        negative: ['7', 0],
+        latent_image: ['5', 0],
+      },
+    },
+    '4': {
+      class_type: 'CheckpointLoaderSimple',
+      inputs: { ckpt_name: 'sd_xl_base_1.0.safetensors' },
+    },
+    '5': {
+      class_type: 'EmptyLatentImage',
+      inputs: { width: 1024, height: 1024, batch_size: 1 },
+    },
+    '6': {
+      class_type: 'CLIPTextEncode',
+      inputs: { text: ctx.prompt, clip: ['4', 1] },
+    },
+    '7': {
+      class_type: 'CLIPTextEncode',
+      inputs: { text: '', clip: ['4', 1] },
+    },
+    '8': {
+      class_type: 'VAEDecode',
+      inputs: { samples: ['3', 0], vae: ['4', 2] },
+    },
+    '9': {
+      class_type: 'SaveImage',
+      inputs: { filename_prefix: 'od_comfyui', images: ['8', 0] },
+    },
+  };
+
+  const latentInputs = workflow['5']?.inputs as Record<string, number> | undefined;
+  if (latentInputs && ctx.aspect) {
+    const [w, h] = ctx.aspect.split(':').map(Number);
+    if (w && h) {
+      const base = 1024;
+      if (w >= h) {
+        latentInputs.width = base;
+        latentInputs.height = Math.round(base * (h / w));
+      } else {
+        latentInputs.height = base;
+        latentInputs.width = Math.round(base * (w / h));
+      }
+    }
+  }
+
+  const promptResp = await fetch(`${baseUrl}/prompt`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: workflow }),
+    ...ctx.requestInit,
+  });
+  if (!promptResp.ok) {
+    const text = await promptResp.text().catch(() => '');
+    throw new Error(`ComfyUI /prompt ${promptResp.status}: ${text.slice(0, 240)}`);
+  }
+  const { prompt_id } = (await promptResp.json()) as { prompt_id: string };
+
+  let bytes: Buffer | null = null;
+  const maxAttempts = 120;
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const histResp = await fetch(`${baseUrl}/history/${prompt_id}`, { ...ctx.requestInit });
+    if (!histResp.ok) continue;
+    const hist = (await histResp.json()) as Record<string, any>;
+    const entry = hist[prompt_id];
+    if (!entry) continue;
+    if (entry.status && entry.status.status_str === 'error') {
+      throw new Error('ComfyUI generation failed: ' + JSON.stringify(entry.status));
+    }
+    if (entry.outputs) {
+      outer: for (const nodeId of Object.keys(entry.outputs)) {
+        const output = entry.outputs[nodeId];
+        if (output.images && output.images.length > 0) {
+          const img = output.images[0];
+          const imgUrl = `${baseUrl}/view?filename=${encodeURIComponent(img.filename)}&subfolder=${encodeURIComponent(img.subfolder || '')}&type=${encodeURIComponent(img.type || 'output')}`;
+          const imgResp = await fetch(imgUrl, { ...ctx.requestInit });
+          if (imgResp.ok) {
+            bytes = Buffer.from(await imgResp.arrayBuffer());
+            break outer;
+          }
+        }
+      }
+      if (bytes) break;
+    }
+    if (entry.status?.completed) break;
+  }
+
+  if (!bytes) {
+    throw new Error('ComfyUI generation timed out — no output after 4 minutes');
+  }
+
+  return {
+    bytes,
+    providerNote: `comfyui · ${ctx.aspect || '1:1'} · ${bytes.length} bytes`,
+    suggestedExt: '.png',
   };
 }
 

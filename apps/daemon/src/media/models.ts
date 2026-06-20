@@ -147,6 +147,8 @@ export const IMAGE_MODELS: MediaModel[] = [
   { id: 'leonardo-anime-pastel', label: 'Anime Pastel Dream', hint: 'Leonardo · anime', provider: 'leonardo', caps: ['t2i'] },
 
   { id: 'midjourney-v7', label: 'midjourney-v7', hint: 'Midjourney · via proxy', provider: 'midjourney', caps: ['t2i'] },
+
+  { id: 'comfyui-default', label: 'ComfyUI Default (SDXL)', hint: 'comfyui', provider: 'comfyui', caps: ['t2i'] },
 ];
 
 export const VIDEO_MODELS: MediaModel[] = [
