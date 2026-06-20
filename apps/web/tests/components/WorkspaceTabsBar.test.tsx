@@ -435,6 +435,29 @@ describe('WorkspaceTabsBar navigation semantics', () => {
     expect(labels[0]).toContain('Home');
   });
 
+  it('keeps project tab close buttons available to keyboard and assistive tech users', async () => {
+    render(<WorkspaceTabsBar route={{ ...projectRoute }} projects={[project]} />);
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('tab')).toHaveLength(2);
+    });
+
+    const closeProjectTab = screen.getByRole('button', { name: 'Close Project Alpha' });
+    expect(closeProjectTab).not.toHaveAttribute('aria-hidden');
+    expect(closeProjectTab).not.toHaveAttribute('tabIndex', '-1');
+
+    closeProjectTab.focus();
+    expect(closeProjectTab).toHaveFocus();
+
+    fireEvent.click(closeProjectTab);
+
+    await waitFor(() => {
+      const labels = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+      expect(labels).toHaveLength(1);
+      expect(labels[0]).toContain('Home');
+    });
+  });
+
   it('maps the browser new-tab shortcut to the workspace new-tab action', async () => {
     render(<WorkspaceTabsBar route={{ ...projectRoute }} projects={[project]} />);
 

@@ -958,13 +958,11 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
                 <button
                   type="button"
                   className="workspace-tab__close od-tooltip"
-                  aria-label={t('common.close')}
-                  title={t('common.close')}
-                  data-tooltip={t('common.close')}
+                  aria-label={`${t('common.close')} ${display.title}`}
+                  title={`${t('common.close')} ${display.title}`}
+                  data-tooltip={`${t('common.close')} ${display.title}`}
                   data-tooltip-placement="bottom"
                   onClick={() => closeTab(tab.id)}
-                  aria-hidden="true"
-                  tabIndex={-1}
                 >
                   <Icon name="close" size={10} />
                 </button>
