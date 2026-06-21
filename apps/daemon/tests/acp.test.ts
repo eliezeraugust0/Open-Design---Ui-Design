@@ -205,6 +205,370 @@ test('attachAcpSession keeps legacy session/set_model when no model config optio
   assert.equal(requests.some((entry) => entry.method === 'session/set_config_option'), false);
 });
 
+test('attachAcpSession restores an existing ACP session before prompting', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  const sessionIds: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    onSessionId: (sessionId) => sessionIds.push(sessionId),
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
+  writeAcpResult(child, 2, {});
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[1]?.params, {
+    cwd: path.resolve('/tmp/od-project'),
+    mcpServers: [],
+    sessionId: 'session-previous',
+  });
+  assert.deepEqual(sessionIds, ['session-previous']);
+});
+
+test('attachAcpSession accepts session/load completions with a null result', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
+  writeAcpResult(child, 2, null);
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[2]?.params, {
+    sessionId: 'session-previous',
+    prompt: [{ type: 'text', text: 'continue' }],
+  });
+});
+
+test('attachAcpSession persists the ACP session only after the prompt completes', () => {
+  const child = new FakeAcpChild();
+  const sessionIds: string[] = [];
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'hello',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    onSessionId: (sessionId) => sessionIds.push(sessionId),
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 2, { sessionId: 'session-1' });
+
+  assert.deepEqual(sessionIds, []);
+
+  writeAcpResult(child, 3, {});
+
+  assert.deepEqual(sessionIds, ['session-1']);
+});
+
+test('attachAcpSession does not persist the ACP session when the prompt fails', () => {
+  const child = new FakeAcpChild();
+  const sessionIds: string[] = [];
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'hello',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    onSessionId: (sessionId) => sessionIds.push(sessionId),
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 2, { sessionId: 'session-1' });
+  writeAcpError(child, 3, { code: -32603, message: 'prompt failed' });
+
+  assert.deepEqual(sessionIds, []);
+});
+
+test('attachAcpSession treats session persistence failures as best-effort', () => {
+  const child = new FakeAcpChild();
+  const events: Array<{ event: string; payload: unknown }> = [];
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  try {
+    attachAcpSession({
+      child: child as never,
+      prompt: 'hello',
+      cwd: '/tmp/od-project',
+      model: null,
+      mcpServers: [],
+      onSessionId: () => {
+        throw new Error('disk full');
+      },
+      send: (event, payload) => events.push({ event, payload }),
+    });
+
+    writeAcpResult(child, 1, {});
+    writeAcpResult(child, 2, { sessionId: 'session-1' });
+    writeAcpResult(child, 3, {});
+
+    assert.equal(events.some((entry) => entry.event === 'error'), false);
+    assert.equal(child.stdin.writableEnded, true);
+    assert.equal(warn.mock.calls.length, 1);
+    assert.match(String(warn.mock.calls[0]?.[0]), /session cache persistence failed/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('attachAcpSession skips restore calls when initialize does not advertise support', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    freshSessionPrompt: 'full transcript',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {});
+  writeAcpResult(child, 2, { sessionId: 'session-next' });
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/new',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[2]?.params, {
+    sessionId: 'session-next',
+    prompt: [{ type: 'text', text: 'full transcript' }],
+  });
+});
+
+test('attachAcpSession resumes when initialize advertises session resume', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, { agentCapabilities: { sessionCapabilities: { resume: {} } } });
+  writeAcpResult(child, 2, {});
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/resume',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[1]?.params, {
+    cwd: path.resolve('/tmp/od-project'),
+    mcpServers: [],
+    sessionId: 'session-previous',
+  });
+});
+
+test('attachAcpSession ignores restored ACP history before the next prompt starts', () => {
+  const child = new FakeAcpChild();
+  const events: Array<{ event: string; payload: unknown }> = [];
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: (event, payload) => events.push({ event, payload }),
+  });
+
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
+  writeAcpUpdate(child, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { text: 'old restored answer' },
+  });
+  writeAcpResult(child, 2, {});
+  writeAcpUpdate(child, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { text: 'new answer' },
+  });
+  writeAcpResult(child, 3, {});
+
+  const textDeltas = events
+    .filter((entry) => entry.event === 'agent' && (entry.payload as { type?: unknown }).type === 'text_delta')
+    .map((entry) => (entry.payload as { delta?: unknown }).delta);
+
+  assert.deepEqual(textDeltas, ['new answer']);
+});
+
+test('attachAcpSession falls back to a new ACP session when restore is unsupported', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  const sessionIds: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    freshSessionPrompt: 'full transcript',
+    cwd: '/tmp/od-project',
+    model: null,
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    onSessionId: (sessionId) => sessionIds.push(sessionId),
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, {
+    agentCapabilities: {
+      loadSession: true,
+      sessionCapabilities: { resume: {} },
+    },
+  });
+  writeAcpError(child, 2, { code: -32601, message: 'method not found' });
+  writeAcpError(child, 3, { code: -32601, message: 'method not found' });
+  writeAcpResult(child, 4, { sessionId: 'session-next' });
+  writeAcpResult(child, 5, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/resume',
+    'session/load',
+    'session/new',
+    'session/prompt',
+  ]);
+  const promptRequest = requests.find((entry) => entry.method === 'session/prompt');
+  assert.deepEqual(promptRequest?.params, {
+    sessionId: 'session-next',
+    prompt: [{ type: 'text', text: 'full transcript' }],
+  });
+  assert.deepEqual(sessionIds, ['session-next']);
+});
+
+test('attachAcpSession reapplies selected model after id-less restore', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: 'selected-model',
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
+  writeAcpResult(child, 2, {});
+  writeAcpResult(child, 3, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/set_config_option',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests[2]?.params, {
+    sessionId: 'session-previous',
+    configId: 'model',
+    value: 'selected-model',
+  });
+});
+
+test('attachAcpSession falls back to legacy model selection after restored config options fail', () => {
+  const child = new FakeAcpChild();
+  const writes: string[] = [];
+  child.stdin.on('data', (chunk) => writes.push(String(chunk)));
+
+  attachAcpSession({
+    child: child as never,
+    prompt: 'continue',
+    cwd: '/tmp/od-project',
+    model: 'selected-model',
+    mcpServers: [],
+    resumeSessionId: 'session-previous',
+    send: () => {},
+  });
+
+  writeAcpResult(child, 1, { agentCapabilities: { loadSession: true } });
+  writeAcpResult(child, 2, {});
+  writeAcpError(child, 3, { code: -32602, message: 'unknown config option' });
+  writeAcpError(child, 4, { code: -32602, message: 'unknown config option' });
+  writeAcpError(child, 5, { code: -32602, message: 'unknown config option' });
+  writeAcpError(child, 6, { code: -32602, message: 'unknown config option' });
+  writeAcpResult(child, 7, {});
+  writeAcpResult(child, 8, {});
+
+  const requests = parseRpcWrites(writes);
+  assert.deepEqual(requests.map((entry) => entry.method).filter(Boolean), [
+    'initialize',
+    'session/load',
+    'session/set_config_option',
+    'session/set_config_option',
+    'session/set_config_option',
+    'session/set_config_option',
+    'session/set_model',
+    'session/prompt',
+  ]);
+  assert.deepEqual(requests.slice(2, 6).map((entry) => entry.params), [
+    { sessionId: 'session-previous', configId: 'model', value: 'selected-model' },
+    { sessionId: 'session-previous', configId: 'models', value: 'selected-model' },
+    { sessionId: 'session-previous', configId: 'modelid', value: 'selected-model' },
+    { sessionId: 'session-previous', configId: 'modelids', value: 'selected-model' },
+  ]);
+  assert.deepEqual(requests[6]?.params, {
+    sessionId: 'session-previous',
+    modelId: 'selected-model',
+  });
+});
+
 test('attachAcpSession includes image attachments as ACP resource links', () => {
   const child = new FakeAcpChild();
   const writes: string[] = [];
@@ -1053,6 +1417,10 @@ function parseRpcWrites(writes: string[]): Array<Record<string, unknown>> {
 
 function writeAcpResult(child: FakeAcpChild, id: number, result: unknown): void {
   child.stdout.write(`${JSON.stringify({ id, result })}\n`);
+}
+
+function writeAcpCompletion(child: FakeAcpChild, id: number): void {
+  child.stdout.write(`${JSON.stringify({ id })}\n`);
 }
 
 function writeAcpError(child: FakeAcpChild, id: number, error: unknown): void {

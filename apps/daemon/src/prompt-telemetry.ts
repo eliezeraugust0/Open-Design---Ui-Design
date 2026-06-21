@@ -20,6 +20,7 @@ export type PromptTelemetrySectionKind =
   | 'clientSystemPrompt'
   | 'echoGuard'
   | 'userRequest'
+  | 'acpFreshSessionPrompt'
   | 'skillPrompt'
   | 'designSystemPrompt'
   | 'pluginStagePrompt'
@@ -97,6 +98,7 @@ const REDACTED_CONTENT_KINDS = new Set<PromptTelemetrySectionKind>([
   'clientSystemPrompt',
   'echoGuard',
   'userRequest',
+  'acpFreshSessionPrompt',
   'skillPrompt',
   'designSystemPrompt',
   'pluginStagePrompt',
@@ -114,6 +116,7 @@ const SECTION_PRIORITY = new Map<PromptTelemetrySectionKind, number>([
   ['runContextPrompt', 7],
   ['echoGuard', 8],
   ['userRequest', 9],
+  ['acpFreshSessionPrompt', 10],
 ]);
 
 const FILE_LOCAL_PATH =

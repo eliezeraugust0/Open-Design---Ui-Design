@@ -4,8 +4,13 @@ import {
   FORM_ANSWERED_GENERIC_OVERRIDE,
   composeChatUserRequestForAgent,
   createFinalizedMessageTelemetryReporter,
+  normalizeAcpSessionModel,
+  shouldBuildAcpFreshSessionPrompt,
+  shouldResumeAcpSessionForModel,
+  shouldSkipTranscriptForAgent,
   shouldReportRunCompletedFromMessage,
   shouldReportRunCompletionTelemetryFallbackStatus,
+  shouldStartFreshAcpSessionForDefaultModel,
   telemetryPromptFromRunRequest,
 } from '../src/server.js';
 
@@ -65,6 +70,27 @@ describe('Langfuse message finalization gate', () => {
     expect(telemetryPromptFromRunRequest('legacy prompt', undefined)).toBe(
       'legacy prompt',
     );
+  });
+
+  it('drops the transcript when an ACP agent resumes a stored upstream session', () => {
+    const shouldSkip = shouldSkipTranscriptForAgent(
+      { streamFormat: 'acp-json-rpc' },
+      'session-previous',
+    );
+    const prompt = composeChatUserRequestForAgent(
+      '## user\nfirst turn\n\n## assistant\nstored upstream context',
+      'latest ACP follow-up',
+      { skipTranscript: shouldSkip },
+    );
+
+    expect(shouldSkip).toBe(true);
+    expect(prompt).toBe('latest ACP follow-up');
+  });
+
+  it('keeps the transcript for ACP agents without a stored upstream session', () => {
+    expect(
+      shouldSkipTranscriptForAgent({ streamFormat: 'acp-json-rpc' }, null),
+    ).toBe(false);
   });
 
   it('promotes discovery form answers above the transcript with a build-now instruction', () => {
@@ -229,6 +255,55 @@ describe('Langfuse message finalization gate', () => {
     // adapter that doesn't set resumesSessionViaCli).
     const kept = composeChatUserRequestForAgent(transcript, currentPrompt);
     expect(kept).toBe(transcript);
+  });
+
+  it('uses the message fallback when skipTranscript is true but currentPrompt is absent', () => {
+    const message = 'direct CLI/API follow-up';
+
+    const prompt = composeChatUserRequestForAgent(message, undefined, {
+      skipTranscript: true,
+    });
+
+    expect(prompt).toBe(message);
+  });
+
+  it('resumes ACP sessions only when the stored model binding matches', () => {
+    expect(normalizeAcpSessionModel('default')).toBe('default');
+    expect(normalizeAcpSessionModel('')).toBe('default');
+    expect(normalizeAcpSessionModel(null)).toBe('default');
+    expect(shouldResumeAcpSessionForModel('default', undefined)).toBe(true);
+    expect(shouldResumeAcpSessionForModel('default', '')).toBe(true);
+    expect(shouldResumeAcpSessionForModel('default', 'default')).toBe(true);
+    expect(shouldResumeAcpSessionForModel('custom-model', 'custom-model')).toBe(true);
+    expect(shouldResumeAcpSessionForModel('custom-model', 'default')).toBe(false);
+    expect(shouldResumeAcpSessionForModel('', 'default')).toBe(false);
+    expect(shouldResumeAcpSessionForModel('concrete-default-model', 'default', 'default')).toBe(true);
+    expect(shouldResumeAcpSessionForModel('default', 'custom-model', 'default')).toBe(false);
+    expect(shouldResumeAcpSessionForModel('default', 'custom-model', 'custom-model')).toBe(true);
+  });
+
+  it('skips session resume when requested model differs from the cached model', () => {
+    expect(shouldStartFreshAcpSessionForDefaultModel('default', undefined)).toBe(false);
+    expect(shouldStartFreshAcpSessionForDefaultModel('default', 'default')).toBe(false);
+    expect(shouldStartFreshAcpSessionForDefaultModel('custom-model', 'custom-model')).toBe(false);
+    expect(shouldStartFreshAcpSessionForDefaultModel('custom-model', 'default')).toBe(true);
+    expect(shouldStartFreshAcpSessionForDefaultModel('default', 'custom-model')).toBe(true);
+    expect(shouldStartFreshAcpSessionForDefaultModel('concrete-default-model', '', 'default')).toBe(false);
+  });
+
+  it('only builds the fresh-session fallback prompt for ACP transcript-skipping runs', () => {
+    expect(
+      shouldBuildAcpFreshSessionPrompt({ streamFormat: 'acp-json-rpc' }, true),
+    ).toBe(true);
+    expect(
+      shouldBuildAcpFreshSessionPrompt({ streamFormat: 'pi-rpc' }, true),
+    ).toBe(false);
+    expect(
+      shouldBuildAcpFreshSessionPrompt({ streamFormat: 'plain' }, true),
+    ).toBe(false);
+    expect(
+      shouldBuildAcpFreshSessionPrompt({ streamFormat: 'acp-json-rpc' }, false),
+    ).toBe(false);
   });
 
   it('invokes Langfuse reporting once when the final message write is marked', () => {
