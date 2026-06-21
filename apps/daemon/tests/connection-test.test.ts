@@ -14,6 +14,7 @@ import {
   createAgentSink,
   isSmokeOkReply,
   mergeNoProxyWithLoopbackDefaults,
+  openCodeMissingProviderEnvDetail,
   proxyDispatcherRequestInit,
   redactSecrets,
   resolveConnectionTestTimeoutMs,
@@ -3025,6 +3026,45 @@ setTimeout(() => process.exit(0), 50);
           agentName: 'OpenCode',
           detail: 'OpenCode auth failed: login required',
         });
+      },
+    );
+  });
+
+  // Issue #4514: OpenCode resolves custom-provider config like
+  // `baseURL: "{env:MY_VAR}"` at runtime. Launched from Finder/the desktop
+  // icon (which doesn't source the shell profile that exports MY_VAR), the
+  // placeholder collapses to empty and OpenCode fails with a cryptic
+  // "fetch() URL is invalid". The connection test must turn that into an
+  // actionable hint instead of surfacing the bare error.
+  it('maps the opencode fetch-URL-invalid failure to an actionable env hint (unit)', () => {
+    const hint = openCodeMissingProviderEnvDetail('exit 1 · stderr: fetch() URL is invalid');
+    expect(hint).toBeTruthy();
+    expect(hint).toMatch(/\{env:/);
+    expect(hint).toMatch(/opencode\.jsonc/);
+    expect(hint).toMatch(/Finder|terminal|shell profile/);
+    // Unrelated failures must not be rewritten.
+    expect(openCodeMissingProviderEnvDetail('exit 1 · stderr: some other error')).toBeNull();
+  });
+
+  it('surfaces an actionable env hint when opencode fails with fetch() URL is invalid (#4514)', async () => {
+    await withFakeOpenCode(
+      `
+const args = process.argv.slice(2);
+if (args[0] === 'models') { console.log('openai/gpt-5'); process.exit(0); }
+console.error('fetch() URL is invalid');
+process.exit(1);
+`,
+      async () => {
+        const res = await realFetch(`${baseUrl}/api/test/connection`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ mode: 'agent', agentId: 'opencode' }),
+        });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { ok: boolean; detail?: string };
+        expect(body.ok).toBe(false);
+        expect(body.detail).toMatch(/\{env:/);
+        expect(body.detail).toMatch(/opencode\.jsonc/);
       },
     );
   });
