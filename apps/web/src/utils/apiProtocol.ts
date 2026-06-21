@@ -55,6 +55,39 @@ export function usesAnthropicProxy(cfg: AppConfig): boolean {
   return Boolean(cfg.baseUrl && cfg.baseUrl !== 'https://api.anthropic.com');
 }
 
+export function supportsNativeImageAttachments(cfg: AppConfig): boolean {
+  if (cfg.apiProtocol === 'azure') return true;
+  if (cfg.apiProtocol === 'openai') {
+    return isKnownNativeImageModel(cfg.model);
+  }
+  if (
+    cfg.apiProtocol === 'google' ||
+    cfg.apiProtocol === 'ollama' ||
+    cfg.apiProtocol === 'senseaudio' ||
+    cfg.apiProtocol === 'aihubmix'
+  ) {
+    return false;
+  }
+  if (cfg.apiProtocol === 'anthropic') return true;
+  if (isOpenAICompatible(cfg.model, cfg.baseUrl)) {
+    return isKnownNativeImageModel(cfg.model);
+  }
+  return true;
+}
+
+function isKnownNativeImageModel(model: string): boolean {
+  const normalized = model.trim().toLowerCase();
+  return (
+    normalized === 'chat-gpt-latest' ||
+    normalized.startsWith('gpt-5') ||
+    normalized.startsWith('gpt-4o') ||
+    normalized.startsWith('gpt-4.1') ||
+    normalized.startsWith('gpt-4-turbo') ||
+    normalized.startsWith('o3') ||
+    normalized.startsWith('o4')
+  );
+}
+
 export function isAnthropicSupportedImagePath(path: string): boolean {
   const lower = path.toLowerCase();
   return /\.(jpe?g|png|gif|webp)$/.test(lower);
