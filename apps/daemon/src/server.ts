@@ -36,6 +36,7 @@ import {
   resolveProcessResourcesPath,
 } from './daemon-paths.js';
 export {
+  resolveBundledNodeAppResourcesPath,
   resolveDaemonCliPath,
   resolveDaemonPluginPreviewsDir,
   resolveDaemonResourceRoot,
@@ -73,7 +74,7 @@ import {
 } from './browser-use-diagnostics.js';
 
 export { resolveProjectRoot };
-import { createCommandInvocation } from '@open-design/platform';
+import { createCommandInvocation, openBrowser } from '@open-design/platform';
 import { SIDECAR_DEFAULTS, SIDECAR_ENV } from '@open-design/sidecar-proto';
 import {
   buildLiveArtifactsMcpServersForAgent,
@@ -322,7 +323,6 @@ import { generateMedia } from './media/index.js';
 import { listElevenLabsVoiceOptions } from './integrations/elevenlabs-voices.js';
 import { searchResearch, ResearchError } from './research/index.js';
 import { renderResearchCommandContract } from './prompts/research-contract.js';
-import { openBrowser } from './browser-open.js';
 import {
   AUDIO_DURATIONS_SEC,
   AUDIO_MODELS_BY_KIND,
@@ -1300,7 +1300,10 @@ export function resolveSafePromptImagePaths(imagePaths, opts = {}) {
 const DAEMON_RESOURCE_ROOT = resolveDaemonResourceRoot({
   safeBases: [
     PROJECT_ROOT,
-    resolveProcessResourcesPath(),
+    // Pass PROJECT_ROOT so resolveProcessResourcesPath can fall back to the
+    // packaged WebUI (no-Electron) <appRoot>/resources layout when the
+    // Electron/mac/win resource markers are all absent.
+    resolveProcessResourcesPath(PROJECT_ROOT),
     process.env.OD_INSTALLATION_DIR,
   ],
 });

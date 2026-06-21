@@ -34,7 +34,45 @@ function isPathWithin(base: string, target: string): boolean {
   );
 }
 
-export function resolveProcessResourcesPath(): string | null {
+/**
+ * Canonicalizes a path through `realpath` when it exists on disk, falling back
+ * to the lexically resolved path otherwise (and on any realpath error). This
+ * lets containment checks see through symlink aliases — most importantly the
+ * macOS `/tmp` -> `/private/tmp` alias, where the launcher exports
+ * `OD_RESOURCE_ROOT=/tmp/.../resources/open-design` while the daemon's safe base
+ * resolves to `/private/tmp/.../resources`; without canonicalization the two
+ * read as different trees and a valid resource root is wrongly rejected.
+ */
+function canonicalizePath(value: string): string {
+  const resolved = path.resolve(value);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/**
+ * Returns the bundled-resources directory for a packaged no-Electron (WebUI)
+ * install, or null when the daemon is not running from such a layout.
+ *
+ * Invariant: a packaged node-app installs the daemon at
+ * `<appRoot>/node_modules/@open-design/daemon`, so `resolveProjectRoot` reports
+ * `<appRoot>/node_modules` as the project root. The bundled resources live at
+ * the sibling `<appRoot>/resources`. Any other project root (dev/monorepo
+ * checkout) yields null, keeping the OD_RESOURCE_ROOT guard's safe bases tight.
+ */
+export function resolveBundledNodeAppResourcesPath(
+  projectRoot: string,
+): string | null {
+  return path.basename(projectRoot) === 'node_modules'
+    ? path.join(path.dirname(projectRoot), 'resources')
+    : null;
+}
+
+export function resolveProcessResourcesPath(
+  projectRoot?: string,
+): string | null {
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   if (
     typeof resourcesPath === 'string' &&
@@ -60,7 +98,13 @@ export function resolveProcessResourcesPath(): string | null {
     );
   }
 
-  return null;
+  // Packaged WebUI (no Electron): the daemon is installed under
+  // <appRoot>/node_modules/@open-design/daemon and OD_RESOURCE_ROOT points at
+  // the sibling <appRoot>/resources/open-design. The user's system Node starts
+  // it, so process.resourcesPath and all the markers above are absent. Derive
+  // <appRoot>/resources from the project root so the resource-root guard accepts
+  // the bundled tree without widening it to arbitrary paths.
+  return projectRoot ? resolveBundledNodeAppResourcesPath(projectRoot) : null;
 }
 
 export interface ResolveDaemonResourceRootOptions {
@@ -79,7 +123,16 @@ export function resolveDaemonResourceRoot({
     .filter((base): base is string => typeof base === 'string' && base.length > 0)
     .map((base) => path.resolve(base));
 
-  if (!normalizedSafeBases.some((base) => isPathWithin(base, resolved))) {
+  // Compare through realpath-canonicalized paths so a symlinked install (e.g.
+  // a WebUI archive unpacked under the macOS `/tmp` -> `/private/tmp` alias) is
+  // not rejected just because the configured root and the safe base reach the
+  // same tree via different symlink spellings.
+  const canonicalResolved = canonicalizePath(resolved);
+  const isWithinAnySafeBase = normalizedSafeBases.some(
+    (base) => isPathWithin(canonicalizePath(base), canonicalResolved),
+  );
+
+  if (!isWithinAnySafeBase) {
     throw new Error(
       `${RESOURCE_ROOT_ENV} must be under the workspace root or app resources path`,
     );

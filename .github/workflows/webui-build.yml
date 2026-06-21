@@ -1,0 +1,131 @@
+name: Build WebUI Packages
+
+# Cross-platform "WebUI" packaging type: a terminal-launched, no-Electron
+# distribution (daemon + web in server mode) driven by `tools-pack webui build`.
+# Each matrix entry runs on its target OS so the bundled better-sqlite3 prebuild
+# matches the runner platform/arch. Artifacts are uploaded per platform; this is
+# the networked end-to-end packaging path that cannot run in the local sandbox.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish the archives to a GitHub Release under this tag (e.g. webui-v0.8.0). GitHub Releases serve files as-is, so users download the .tar.gz / .zip directly instead of a zip-wrapped artifact. Leave empty to only upload workflow artifacts."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: webui (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mac-arm64
+            os: macos-14
+            platform: mac
+            arch: arm64
+          - name: mac-x64
+            os: macos-15-intel
+            platform: mac
+            arch: x64
+          - name: win-x64
+            os: windows-latest
+            platform: win
+            arch: x64
+          - name: linux-x64
+            os: ubuntu-latest
+            platform: linux
+            arch: x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+        with:
+          version: 10.33.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build WebUI package
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="${{ runner.temp }}/webui-build-${{ matrix.name }}.json"
+          pnpm exec tools-pack webui build \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --dir "${{ runner.temp }}/tools-pack" \
+            --json | tee "$log"
+          # Publish exactly the one archive this matrix entry produced — read its
+          # absolute path from the build JSON's `archivePath`. A recursive glob
+          # over the tools-pack tree would risk sweeping in internal staging
+          # files (e.g. stage/open-design-webui.desktop) as release assets.
+          archive="$(node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).archivePath)" "$log")"
+          test -f "$archive"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload WebUI archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: open-design-webui-${{ matrix.name }}
+          path: ${{ steps.build.outputs.archive }}
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: webui-build-log-${{ matrix.name }}
+          path: ${{ runner.temp }}/webui-build-${{ matrix.name }}.json
+          if-no-files-found: ignore
+
+  # Optional publish step. GitHub's upload-artifact always re-zips its payload,
+  # so a downloaded artifact is a zip wrapping our real .tar.gz/.zip. A GitHub
+  # Release serves uploaded files byte-for-byte, so users get the archive itself.
+  # Runs only when the dispatcher supplies a release_tag.
+  release:
+    name: publish release
+    needs: build
+    if: ${{ inputs.release_tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+
+      - name: Download all WebUI archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: open-design-webui-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish archives to GitHub Release
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
+            gh release upload "$VERSION_TAG" dist/* --clobber
+          else
+            gh release create "$VERSION_TAG" \
+              --target "$GITHUB_SHA" \
+              --title "Open Design WebUI $VERSION_TAG" \
+              --notes "Cross-platform terminal-launched WebUI packages (no Electron). Linux ships a .tar.gz (preserves the launcher executable bit); macOS and Windows ship a .zip." \
+              dist/*
+          fi

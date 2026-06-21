@@ -33,7 +33,10 @@ describe("release workflows", () => {
       readFile(new URL("../../../scripts/install-unsafe-dmg.sh", import.meta.url), "utf8"),
       readFile(new URL("../src/win/app.ts", import.meta.url), "utf8"),
       readFile(new URL("../src/mac/workspace.ts", import.meta.url), "utf8"),
-      readFile(new URL("../src/linux.ts", import.meta.url), "utf8"),
+      // The Linux lane's workspace build was extracted into the shared
+      // assemble.ts core (linux.ts re-exports it), so the launcher-proto build
+      // invariant below now lives there rather than in linux.ts.
+      readFile(new URL("../src/assemble.ts", import.meta.url), "utf8"),
     ]);
     const mac = sectionBetween(beta, "  build_mac_arm64:", "  build_mac_x64:");
     const macX64 = sectionBetween(beta, "  build_mac_x64:", "  build_win_x64:");

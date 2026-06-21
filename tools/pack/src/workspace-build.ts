@@ -3,7 +3,7 @@ import { access, cp, lstat, mkdir, readdir, readFile, stat, symlink, unlink, wri
 import { dirname, join, relative } from "node:path";
 
 import { hashJson, hashPath, ToolPackCache } from "./cache.js";
-import type { ToolPackConfig } from "./config.js";
+import type { ToolPackBuildOnlyConfig } from "./config.js";
 import { hashPackageSourcePath } from "./package-source-hash.js";
 import { readRuntimeAppVersion, versionFamilyForAppVersion } from "./versions.js";
 
@@ -57,10 +57,38 @@ type WorkspaceBuildArtifact = {
   workspacePath: string;
 };
 
-async function resolveWorkspaceBuildVersionFamily(config: ToolPackConfig): Promise<string | null> {
+async function resolveWorkspaceBuildVersionFamily(config: ToolPackBuildOnlyConfig): Promise<string | null> {
   if (config.platform !== "win") return null;
   const appVersion = await readRuntimeAppVersion(config).catch(() => null);
   return appVersion == null ? null : versionFamilyForAppVersion(appVersion);
+}
+
+// Cache key for the Windows `version-family` alias used to seed a packaged
+// build from a warm build of an earlier patch in the same family.
+// `ToolPackCache.seedFromAlias()` blindly `cp()`s every materialize `from`
+// path out of the aliased entry before `build()` runs, so the alias is only
+// safe to reuse when the entry was produced with the *same artifact set*.
+// The set is therefore part of the key: adding/removing a workspace artifact
+// (e.g. `packages/launcher-proto/dist`) yields a different alias key, so a
+// warm alias from a build that never produced the new artifact is never
+// seeded (which would otherwise ENOENT instead of rebuilding). `schemaVersion`
+// is bumped to 2 alongside this change so pre-existing warm aliases written
+// under the artifact-set-blind v1 key are invalidated rather than reused.
+export function workspaceBuildVersionFamilyAliasKey(
+  config: ToolPackBuildOnlyConfig,
+  versionFamily: string,
+  artifactCachePaths: readonly string[],
+): string {
+  return hashJson({
+    artifactSet: [...artifactCachePaths].sort(),
+    node: `${config.platform}.workspace-build`,
+    nodeVersion: process.version,
+    platform: config.platform,
+    schemaVersion: 2,
+    scope: "version-family",
+    versionFamily,
+    webOutputMode: config.webOutputMode,
+  });
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -83,7 +111,7 @@ async function readPackageManager(workspaceRoot: string): Promise<unknown> {
   return rootPackageJson.packageManager;
 }
 
-async function createWorkspaceBuildCacheKey(config: ToolPackConfig): Promise<string> {
+async function createWorkspaceBuildCacheKey(config: ToolPackBuildOnlyConfig): Promise<string> {
   const packageHashes: Record<string, string> = {};
   for (const packageInfo of WORKSPACE_BUILD_PACKAGES) {
     packageHashes[packageInfo.name] = await hashPackageSourcePath(join(config.workspaceRoot, packageInfo.directory));
@@ -103,7 +131,7 @@ async function createWorkspaceBuildCacheKey(config: ToolPackConfig): Promise<str
   });
 }
 
-function workspaceBuildOutputFiles(config: ToolPackConfig): string[] {
+function workspaceBuildOutputFiles(config: ToolPackBuildOnlyConfig): string[] {
   const webStandaloneServerCandidates = [
     "apps/web/.next/standalone/apps/web/server.js",
     "apps/web/.next/standalone/server.js",
@@ -146,7 +174,7 @@ function workspaceBuildOutputFiles(config: ToolPackConfig): string[] {
   ];
 }
 
-function workspaceBuildArtifacts(config: ToolPackConfig): WorkspaceBuildArtifact[] {
+function workspaceBuildArtifacts(config: ToolPackBuildOnlyConfig): WorkspaceBuildArtifact[] {
   const artifacts = [
     "packages/components/dist",
     "packages/contracts/dist",
@@ -259,7 +287,7 @@ async function hoistStandaloneNextPeerDeps(standaloneRoot: string): Promise<void
   }
 }
 
-async function copyWorkspaceBuildArtifactsToCache(config: ToolPackConfig, entryRoot: string): Promise<void> {
+async function copyWorkspaceBuildArtifactsToCache(config: ToolPackBuildOnlyConfig, entryRoot: string): Promise<void> {
   for (const artifact of workspaceBuildArtifacts(config)) {
     const sourcePath = join(config.workspaceRoot, artifact.workspacePath);
     // Strip dangling symlinks first: that clears any leftover from a
@@ -276,7 +304,7 @@ async function copyWorkspaceBuildArtifactsToCache(config: ToolPackConfig, entryR
   }
 }
 
-async function missingWorkspaceBuildOutput(config: ToolPackConfig): Promise<string | null> {
+async function missingWorkspaceBuildOutput(config: ToolPackBuildOnlyConfig): Promise<string | null> {
   for (const output of workspaceBuildOutputFiles(config)) {
     const candidates = output.split("|");
     const exists = await Promise.any(
@@ -291,7 +319,7 @@ async function missingWorkspaceBuildOutput(config: ToolPackConfig): Promise<stri
 }
 
 export async function ensureWorkspaceBuildArtifacts(
-  config: ToolPackConfig,
+  config: ToolPackBuildOnlyConfig,
   cache: ToolPackCache,
   build: () => Promise<void>,
 ): Promise<void> {
@@ -301,15 +329,7 @@ export async function ensureWorkspaceBuildArtifacts(
   const versionFamily = await resolveWorkspaceBuildVersionFamily(config);
   const versionFamilyAlias = versionFamily == null
     ? null
-    : hashJson({
-        node: nodeId,
-        nodeVersion: process.version,
-        platform: config.platform,
-        schemaVersion: 1,
-        scope: "version-family",
-        versionFamily,
-        webOutputMode: config.webOutputMode,
-      });
+    : workspaceBuildVersionFamilyAliasKey(config, versionFamily, artifacts.map((artifact) => artifact.cachePath));
   const materialize = artifacts.map((artifact) => ({
     from: artifact.cachePath,
     reuse: true,
