@@ -2105,6 +2105,9 @@ export interface Dict {
   'chat.openFile': string;
   'chat.copyPrompt': string;
   'chat.copyErrorDiagnostic': string;
+  'chat.errorShowDetails': string;
+  'chat.errorHideDetails': string;
+  'chat.errorDetailsLabel': string;
   'chat.copyDone': string;
   'chat.composerPlaceholder': string;
   'chat.activeFileEditingLabel': string;

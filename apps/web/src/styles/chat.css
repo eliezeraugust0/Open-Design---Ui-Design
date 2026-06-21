@@ -743,7 +743,34 @@
   justify-content: space-between;
   gap: 10px;
 }
-.chat-error-text { min-width: 0; }
+.chat-error-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Expanded: bounded, scrollable details instead of flooding the column. The
+   collapsed card renders a short summary directly (#4028 design review), so
+   there is no raw payload to visually clamp here. */
+.msg.error[data-error-expanded='true'] {
+  align-items: flex-start;
+}
+.msg.error[data-error-expanded='true'] .chat-error-text {
+  /* The span is already blockified as a flex item of .msg.error; keep the
+     scroll container explicit so the 240px cap survives layout refactors. */
+  display: block;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+/* The expanded region is keyboard-focusable (it owns scrolling), so surface a
+   focus ring matching the rest of the app. */
+.msg.error[data-error-expanded='true'] .chat-error-text:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.chat-error-details-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .chat-error-actions {
   flex: 0 0 auto;
   display: flex;
