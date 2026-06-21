@@ -2866,7 +2866,7 @@ export interface ArtifactExportResultProps {
   project_kind: TrackingProjectKind | null;
 }
 
-export type TrackingDeployProvider = 'vercel' | 'cloudflare_pages';
+export type TrackingDeployProvider = 'vercel' | 'cloudflare_pages' | 'displaydev';
 
 // Fired from the deploy modal when a real publish attempt resolves — NOT when
 // the modal merely opens (that path is `artifact_export_result` with

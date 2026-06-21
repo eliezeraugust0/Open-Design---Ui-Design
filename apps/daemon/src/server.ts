@@ -524,19 +524,23 @@ import { configureComposioConfigStore } from './connectors/composio-config.js';
 import { CHAT_TOOL_ENDPOINTS, CHAT_TOOL_OPERATIONS, toolTokenRegistry } from './tool-tokens.js';
 import {
   aggregateCloudflarePagesStatus,
+  buildDeployFilePlan,
   buildDeployFileSet,
   checkDeploymentUrl,
   CLOUDFLARE_PAGES_PROVIDER_ID,
   cloudflarePagesProjectNameForProject,
   DeployError,
   deployToCloudflarePages,
+  deployToDisplayDev,
   deployToVercel,
+  DISPLAYDEV_PROVIDER_ID,
   isDeployProviderId,
   listCloudflarePagesZones,
   prepareDeployPreflight,
   publicDeployConfigForProvider,
   readDeployConfig,
   readCloudflarePagesDomain,
+  SAVED_DISPLAYDEV_TOKEN_MASK,
   VERCEL_PROVIDER_ID,
   writeDeployConfig,
 } from './deploy.js';
@@ -3038,6 +3042,21 @@ function cloudflarePagesProjectNameForDeploy(db, projectId, projectName, prior) 
 function publicDeployment(deployment) {
   if (!deployment || typeof deployment !== 'object') return deployment;
   const { providerMetadata: _providerMetadata, ...publicShape } = deployment;
+  const displayDev =
+    deployment.providerMetadata?.displayDev &&
+    typeof deployment.providerMetadata.displayDev === 'object' &&
+    !Array.isArray(deployment.providerMetadata.displayDev)
+      ? deployment.providerMetadata.displayDev
+      : null;
+  if (displayDev) {
+    const mode = displayDev.mode === 'authenticated' ? 'authenticated' : 'anonymous';
+    publicShape.displayDev = {
+      ...(typeof displayDev.shortId === 'string' ? { shortId: displayDev.shortId } : {}),
+      mode,
+      ...(mode === 'anonymous' && typeof displayDev.claimUrl === 'string' ? { claimUrl: displayDev.claimUrl } : {}),
+      ...(mode === 'anonymous' && typeof displayDev.expiresAt === 'string' ? { expiresAt: displayDev.expiresAt } : {}),
+    };
+  }
   return publicShape;
 }
 
@@ -5708,6 +5727,8 @@ export async function startServer({
   const deployDeps = {
     VERCEL_PROVIDER_ID,
     CLOUDFLARE_PAGES_PROVIDER_ID,
+    DISPLAYDEV_PROVIDER_ID,
+    SAVED_DISPLAYDEV_TOKEN_MASK,
     isDeployProviderId,
     publicDeployConfigForProvider,
     readDeployConfig,
@@ -5718,12 +5739,14 @@ export async function startServer({
     publicDeployments,
     getDeployment,
     getDeploymentById,
+    buildDeployFilePlan,
     buildDeployFileSet,
     cloudflarePagesProjectNameForDeploy,
     cloudflarePagesProjectNameFromDeployment,
     checkCloudflarePagesDeploymentLinks,
     checkDeploymentUrl,
     deployToCloudflarePages,
+    deployToDisplayDev,
     deployToVercel,
     upsertDeployment,
     publicDeployment,
