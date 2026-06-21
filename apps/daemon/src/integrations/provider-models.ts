@@ -12,9 +12,12 @@ import { redactSecrets, validateBaseUrlResolved } from '../connectionTest.js';
 import { googleProviderModelsUrl, normalizeGoogleModelId } from './google-models.js';
 import { aihubmixHeaders, aihubmixCatalogUrl, parseAIHubMixCatalog } from './aihubmix.js';
 
-type ProviderModelsInput = ProviderModelsRequest & {
+type ProviderModelsInput = Omit<ProviderModelsRequest, 'baseUrl' | 'apiKey'> & {
+  baseUrl: string;
+  apiKey: string;
   signal?: AbortSignal;
   requestInit?: Pick<RequestInit, 'dispatcher'>;
+  allowPrivateNetworkBaseUrl?: boolean;
 };
 
 const PROVIDER_MODELS_TIMEOUT_MS = 12_000;
@@ -221,7 +224,11 @@ export async function listProviderModels(
     };
   }
 
-  const validated = await validateBaseUrlResolved(input.baseUrl);
+  const validated = await validateBaseUrlResolved(
+    input.baseUrl,
+    undefined,
+    { allowPrivateNetwork: input.allowPrivateNetworkBaseUrl === true },
+  );
   if (validated.error || !validated.parsed) {
     return {
       ok: false,

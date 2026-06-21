@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   agentRefreshOptionsForConfig,
+  canCacheProviderModels,
   canFetchProviderModels,
   canRunProviderConnectionTest,
   deriveComposioCredentialState,
@@ -57,6 +58,24 @@ describe('SettingsDialog API protocol switching', () => {
         'sk-secret-value',
       ),
     );
+  });
+
+  it('separates deployment provider model cache keys by deployment fingerprint', () => {
+    expect(
+      providerModelsCacheKey('openai', '', '', '', 'deployment', 'gateway-a.example.test'),
+    ).not.toBe(
+      providerModelsCacheKey('openai', '', '', '', 'deployment', 'gateway-b.example.test'),
+    );
+    expect(
+      providerModelsCacheKey('openai', 'https://api.openai.com/v1', 'sk-test', '', 'user', 'ignored'),
+    ).toBe(
+      providerModelsCacheKey('openai', 'https://api.openai.com/v1', 'sk-test', '', 'user', ''),
+    );
+  });
+
+  it('does not cache deployment provider model lists without a daemon revision', () => {
+    expect(canCacheProviderModels('user')).toBe(true);
+    expect(canCacheProviderModels('deployment')).toBe(false);
   });
 
   it('stores the current custom protocol config while preserving custom endpoint details', () => {
@@ -117,6 +136,48 @@ describe('SettingsDialog API protocol switching', () => {
       baseUrl: 'https://google-proxy.example.com',
       model: 'google-model',
       apiProviderBaseUrl: null,
+    });
+  });
+
+  it('clears deployment credential mode outside OpenAI while preserving the user OpenAI draft', () => {
+    const openaiDeployment = switchApiProtocolConfig({
+      ...baseConfig,
+      apiProtocol: 'openai',
+      apiCredentialSource: 'deployment',
+      apiKey: '',
+      baseUrl: '',
+      model: 'gpt-routed',
+      apiProviderBaseUrl: null,
+      apiProtocolConfigs: {
+        openai: {
+          apiCredentialSource: 'user',
+          apiKey: 'openai-key',
+          baseUrl: 'https://openai-proxy.example.com',
+          model: 'openai-model',
+          apiVersion: '',
+          apiProviderBaseUrl: null,
+        },
+      },
+    }, 'google');
+
+    expect(openaiDeployment).toMatchObject({
+      apiProtocol: 'google',
+      apiCredentialSource: 'user',
+    });
+    expect(openaiDeployment.apiProtocolConfigs?.openai).toMatchObject({
+      apiCredentialSource: 'user',
+      apiKey: 'openai-key',
+      baseUrl: 'https://openai-proxy.example.com',
+      model: 'openai-model',
+    });
+
+    const restoredOpenai = switchApiProtocolConfig(openaiDeployment, 'openai');
+    expect(restoredOpenai).toMatchObject({
+      apiProtocol: 'openai',
+      apiCredentialSource: 'user',
+      apiKey: 'openai-key',
+      baseUrl: 'https://openai-proxy.example.com',
+      model: 'openai-model',
     });
   });
 
@@ -219,6 +280,21 @@ describe('SettingsDialog provider connection test requirements', () => {
       canRunProviderConnectionTest({ ...baseConfig, model: '' }),
     ).toBe(false);
   });
+
+  it('allows deployment provider tests to use only a model', () => {
+    expect(
+      canRunProviderConnectionTest(
+        { apiKey: '', baseUrl: '', model: 'gpt-routed' },
+        { requiresApiKey: false, requiresBaseUrl: false },
+      ),
+    ).toBe(true);
+    expect(
+      canRunProviderConnectionTest(
+        { apiKey: '', baseUrl: '', model: '' },
+        { requiresApiKey: false, requiresBaseUrl: false },
+      ),
+    ).toBe(false);
+  });
 });
 
 describe('SettingsDialog provider model fetch helpers', () => {
@@ -235,6 +311,12 @@ describe('SettingsDialog provider model fetch helpers', () => {
         'openai',
       ),
     ).toBe(false);
+    expect(
+      canFetchProviderModels(
+        { apiKey: '', baseUrl: 'https://api.aihubmix.com/v1' },
+        'aihubmix',
+      ),
+    ).toBe(true);
     expect(
       canFetchProviderModels(
         { apiKey: 'sk-openai', baseUrl: 'http://10.0.0.5:11434/v1' },
@@ -928,6 +1010,27 @@ describe('shouldEnableSettingsSave', () => {
     expect(shouldEnableSettingsSave({ ...validApiCfg, apiKey: '   ' }, 'execution', [], true)).toBe(false);
     expect(shouldEnableSettingsSave({ ...validApiCfg, model: '' }, 'execution', [], true)).toBe(false);
     expect(shouldEnableSettingsSave(validApiCfg, 'execution', [], false)).toBe(false);
+  });
+
+  it('on execution + deployment provider: returns true when only the model is set', () => {
+    const deploymentCfg: AppConfig = {
+      ...validApiCfg,
+      apiProtocol: 'openai',
+      apiCredentialSource: 'deployment',
+      apiKey: '',
+      baseUrl: '',
+      model: 'gpt-routed',
+    };
+
+    expect(shouldEnableSettingsSave(deploymentCfg, 'execution', [], false)).toBe(true);
+    expect(
+      shouldEnableSettingsSave(
+        { ...deploymentCfg, model: '' },
+        'execution',
+        [],
+        false,
+      ),
+    ).toBe(false);
   });
 
   it('on execution: incomplete BYOK still disables save (existing behavior preserved)', () => {

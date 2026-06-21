@@ -44,7 +44,14 @@ import {
   startVelaLogin,
   type VelaLoginStatus,
 } from '../providers/daemon';
-import type { AgentInfo, ApiProtocol, AppConfig, ExecMode } from '../types';
+import type {
+  AgentInfo,
+  ApiProtocol,
+  AppConfig,
+  DeploymentProviderConfig,
+  ExecMode,
+  ProviderModelOption,
+} from '../types';
 import { apiProtocolLabel } from '../utils/apiProtocol';
 import { AgentIcon } from './AgentIcon';
 import { Icon } from './Icon';
@@ -59,6 +66,8 @@ import {
 import { normalizeAgentModelChoice } from './agentModelSelection';
 import { SearchableModelSelect } from './modelOptions';
 import {
+  canCacheProviderModels,
+  deploymentProviderModelsCacheFingerprint,
   mergeProviderModelOptions,
   providerModelsCacheKey,
   type ProviderModelsCache,
@@ -66,6 +75,7 @@ import {
 
 interface Props {
   config: AppConfig;
+  deploymentProviderConfig?: DeploymentProviderConfig | null;
   agents: AgentInfo[];
   providerModelsCache?: ProviderModelsCache;
   compact?: boolean;
@@ -140,6 +150,7 @@ function displayAgentChipName(agent: Pick<AgentInfo, 'id' | 'name'>): string {
 
 export function InlineModelSwitcher({
   config,
+  deploymentProviderConfig = null,
   agents,
   providerModelsCache,
   compact = false,
@@ -157,6 +168,10 @@ export function InlineModelSwitcher({
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const providerModelsFetchingRef = useRef<Set<string>>(new Set());
+  const [uncachedProviderModels, setUncachedProviderModels] = useState<{
+    key: string;
+    models: ProviderModelOption[];
+  } | null>(null);
   const [amrStatus, setAmrStatus] = useState<VelaLoginStatus | null>(null);
   const [amrLoginPending, setAmrLoginPending] = useState(false);
   const [amrLoginError, setAmrLoginError] = useState<string | null>(null);
@@ -165,6 +180,10 @@ export function InlineModelSwitcher({
     useState(false);
   const amrPollRef = useRef<number | null>(null);
   const amrLoginStartedAtRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!open) setUncachedProviderModels(null);
+  }, [open]);
 
   const stopAmrPolling = useCallback(() => {
     if (amrPollRef.current !== null) {
@@ -441,6 +460,9 @@ export function InlineModelSwitcher({
         : null;
 
   const apiProtocol = config.apiProtocol ?? 'anthropic';
+  const credentialSource = config.apiCredentialSource ?? 'user';
+  const deploymentProviderModelsFingerprint =
+    deploymentProviderModelsCacheFingerprint(deploymentProviderConfig);
   const providerForProtocol = useMemo(
     () =>
       KNOWN_PROVIDERS.find(
@@ -459,10 +481,24 @@ export function InlineModelSwitcher({
         config.baseUrl,
         config.apiKey,
         config.apiVersion ?? '',
+        credentialSource,
+        credentialSource === 'deployment' ? deploymentProviderModelsFingerprint : '',
       ),
-    [apiProtocol, config.apiKey, config.apiVersion, config.baseUrl],
+    [
+      apiProtocol,
+      config.apiKey,
+      config.apiVersion,
+      config.baseUrl,
+      credentialSource,
+      deploymentProviderModelsFingerprint,
+    ],
   );
-  const fetchedApiModelOptions = providerModelsCache?.[providerModelsKey] ?? [];
+  const shouldCacheProviderModels = canCacheProviderModels(credentialSource);
+  const fetchedApiModelOptions = shouldCacheProviderModels
+    ? providerModelsCache?.[providerModelsKey] ?? []
+    : uncachedProviderModels?.key === providerModelsKey
+      ? uncachedProviderModels.models
+      : [];
 
   // Warm the shared provider-models cache from the home picker itself. The
   // picker otherwise depends on Settings/onboarding having fetched first, so on
@@ -475,25 +511,35 @@ export function InlineModelSwitcher({
   useEffect(() => {
     if (!open || config.mode !== 'api' || !onProviderModelsCacheChange) return;
     if (apiProtocol === 'azure' || apiProtocol === 'ollama') return;
-    if (apiProtocol !== 'aihubmix' && !config.apiKey.trim()) return;
+    const credentialSource = config.apiCredentialSource ?? 'user';
+    if (credentialSource === 'deployment' && apiProtocol !== 'openai') return;
+    if (credentialSource !== 'deployment' && apiProtocol !== 'aihubmix' && !config.apiKey.trim()) return;
     const baseUrl = config.baseUrl.trim();
-    if (!/^https?:\/\//i.test(baseUrl)) return;
+    if (credentialSource !== 'deployment' && !/^https?:\/\//i.test(baseUrl)) return;
     const key = providerModelsKey;
     if (fetchedApiModelOptions.length) return;
     if (providerModelsFetchingRef.current.has(key)) return;
     providerModelsFetchingRef.current.add(key);
     let active = true;
-    void fetchProviderModels({
-      protocol: apiProtocol,
-      baseUrl,
-      apiKey: config.apiKey,
-    })
+    const request = credentialSource === 'deployment'
+      ? { protocol: 'openai' as const, credentialSource: 'deployment' as const }
+      : {
+          protocol: apiProtocol,
+          credentialSource: 'user' as const,
+          baseUrl,
+          apiKey: config.apiKey,
+        };
+    void fetchProviderModels(request)
       .then((result) => {
         if (active && result.ok && result.models?.length) {
-          onProviderModelsCacheChange((current) => ({
-            ...current,
-            [key]: result.models ?? [],
-          }));
+          if (shouldCacheProviderModels) {
+            onProviderModelsCacheChange((current) => ({
+              ...current,
+              [key]: result.models ?? [],
+            }));
+          } else {
+            setUncachedProviderModels({ key, models: result.models ?? [] });
+          }
         }
       })
       .catch(() => {
@@ -508,11 +554,14 @@ export function InlineModelSwitcher({
   }, [
     open,
     config.mode,
+    config.apiCredentialSource,
     config.apiKey,
     config.baseUrl,
     apiProtocol,
     providerModelsKey,
     fetchedApiModelOptions.length,
+    shouldCacheProviderModels,
+    uncachedProviderModels,
     onProviderModelsCacheChange,
   ]);
 

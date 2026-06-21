@@ -76,11 +76,15 @@ import {
   SUGGESTED_MODELS_BY_PROTOCOL,
 } from '../state/apiProtocols';
 import {
+  canCacheProviderModels,
+  deploymentProviderModelsCacheFingerprint,
   mergeProviderModelOptions,
   providerModelsCacheKey,
   type ProviderModelsCache,
 } from './providerModelsCache';
 export {
+  canCacheProviderModels,
+  deploymentProviderModelsCacheFingerprint,
   mergeProviderModelOptions,
   providerModelsCacheKey,
 } from './providerModelsCache';
@@ -99,6 +103,7 @@ import type {
   AppVersionInfo,
   ConnectionTestResponse,
   DesignSystemGenerationJob,
+  DeploymentProviderConfig,
   OrbitRunSummary,
   OrbitStatusResponse,
   ExecMode,
@@ -256,6 +261,7 @@ interface Props {
   /** Same channel for design-system registry mutations. */
   onDesignSystemsChanged?: (affectedDesignSystemId?: string) => void;
   onDesignSystemImportRebuildJob?: (designSystemId: string, job: DesignSystemGenerationJob) => void;
+  deploymentProviderConfig?: DeploymentProviderConfig | null;
   onProviderModelsCacheChange?: Dispatch<SetStateAction<ProviderModelsCache>>;
 }
 
@@ -422,12 +428,13 @@ export function shouldShowCustomModelInput(
 
 export function canRunProviderConnectionTest(
   config: Pick<AppConfig, 'apiKey' | 'baseUrl' | 'model'>,
-  options: { requiresApiKey?: boolean } = {},
+  options: { requiresApiKey?: boolean; requiresBaseUrl?: boolean } = {},
 ): boolean {
   const requiresApiKey = options.requiresApiKey ?? true;
+  const requiresBaseUrl = options.requiresBaseUrl ?? true;
   return (
     (!requiresApiKey || Boolean(config.apiKey.trim())) &&
-    Boolean(config.baseUrl.trim()) &&
+    (!requiresBaseUrl || Boolean(config.baseUrl.trim())) &&
     Boolean(config.model.trim())
   );
 }
@@ -436,10 +443,11 @@ export function canFetchProviderModels(
   config: Pick<AppConfig, 'apiKey' | 'baseUrl'>,
   protocol: ApiProtocol,
 ): boolean {
+  const requiresApiKey = protocol !== 'aihubmix';
   return (
     protocol !== 'azure' &&
     protocol !== 'ollama' &&
-    Boolean(config.apiKey.trim()) &&
+    (!requiresApiKey || Boolean(config.apiKey.trim())) &&
     Boolean(config.baseUrl.trim()) &&
     isValidApiBaseUrl(config.baseUrl)
   );
@@ -472,12 +480,19 @@ function missingByokModelFetchFields(
 
 function providerConnectionTestKey(
   protocol: ApiProtocol,
-  config: Pick<AppConfig, 'apiKey' | 'baseUrl' | 'model' | 'apiVersion'>,
+  config: Pick<AppConfig, 'apiKey' | 'baseUrl' | 'model' | 'apiVersion' | 'apiCredentialSource'>,
 ): string {
+  const credentialSource =
+    protocol === 'openai' && config.apiCredentialSource === 'deployment'
+      ? 'deployment'
+      : 'user';
   return [
     protocol,
-    config.baseUrl.trim().replace(/\/+$/, ''),
-    config.apiKey.trim(),
+    credentialSource,
+    credentialSource === 'deployment'
+      ? ''
+      : config.baseUrl.trim().replace(/\/+$/, ''),
+    credentialSource === 'deployment' ? '' : config.apiKey.trim(),
     config.model.trim(),
     protocol === 'azure' ? config.apiVersion?.trim() ?? '' : '',
   ].join('\n');
@@ -749,6 +764,7 @@ function currentApiProtocolConfig(config: AppConfig): ApiProtocolConfig {
     apiKey: config.apiKey,
     baseUrl: config.baseUrl,
     model: config.model,
+    apiCredentialSource: config.apiCredentialSource ?? 'user',
     apiVersion: config.apiVersion ?? '',
     apiProviderBaseUrl: config.apiProviderBaseUrl ?? null,
     byokImageModel: config.byokImageModel ?? '',
@@ -763,9 +779,14 @@ function applyApiProtocolConfig(
   protocol: ApiProtocol,
   apiConfig: ApiProtocolConfig,
 ): AppConfig {
+  const apiCredentialSource =
+    protocol === 'openai' && apiConfig.apiCredentialSource === 'deployment'
+      ? 'deployment'
+      : 'user';
   return {
     ...config,
     apiProtocol: protocol,
+    apiCredentialSource,
     apiKey: apiConfig.apiKey,
     baseUrl: resolveFixedOriginBaseUrl(protocol, apiConfig.baseUrl),
     model: apiConfig.model,
@@ -1004,6 +1025,9 @@ export function shouldEnableSettingsSave(
       cfg.agentId && agents.find((a) => a.id === cfg.agentId)?.available,
     );
   }
+  if (cfg.apiProtocol === 'openai' && cfg.apiCredentialSource === 'deployment') {
+    return Boolean(cfg.model.trim());
+  }
   return Boolean(cfg.apiKey.trim() && cfg.model.trim() && isBaseUrlValid);
 }
 
@@ -1039,6 +1063,7 @@ export function sanitizeSettingsSavePayload(
     ...cfg,
     mode: initial.mode,
     apiKey: initial.apiKey,
+    apiCredentialSource: initial.apiCredentialSource,
     apiProtocol: initial.apiProtocol,
     apiVersion: initial.apiVersion,
     apiProtocolConfigs: initial.apiProtocolConfigs,
@@ -1058,8 +1083,10 @@ export function switchApiProtocolConfig(
   const currentProtocol = config.apiProtocol ?? 'anthropic';
   const apiProtocolConfigs = {
     ...(config.apiProtocolConfigs ?? {}),
-    [currentProtocol]: currentApiProtocolConfig(config),
   };
+  if (!(currentProtocol === 'openai' && config.apiCredentialSource === 'deployment')) {
+    apiProtocolConfigs[currentProtocol] = currentApiProtocolConfig(config);
+  }
   const nextApiConfig = nextApiProtocolConfig(
     {
       ...config,
@@ -1102,6 +1129,7 @@ export function SettingsDialog({
   onSkillsChanged,
   onDesignSystemsChanged,
   onDesignSystemImportRebuildJob,
+  deploymentProviderConfig = null,
   providerModelsCache: sharedProviderModelsCache,
   onProviderModelsCacheChange,
 }: Props) {
@@ -1114,6 +1142,8 @@ export function SettingsDialog({
     ...initial,
     baseUrl: resolveFixedOriginBaseUrl(initial.apiProtocol ?? 'anthropic', initial.baseUrl),
   }));
+  const deploymentProviderModelsFingerprint =
+    deploymentProviderModelsCacheFingerprint(deploymentProviderConfig);
   const [maxTokensInput, setMaxTokensInput] = useState(
     initial.maxTokens == null ? '' : String(initial.maxTokens),
   );
@@ -1315,20 +1345,32 @@ export function SettingsDialog({
   const [providerModelsCommittedKey, setProviderModelsCommittedKey] =
     useState<string | null>(() => {
       const protocol = initial.apiProtocol ?? 'anthropic';
+      const credentialSource =
+        protocol === 'openai' && initial.apiCredentialSource === 'deployment'
+          ? 'deployment'
+          : 'user';
+      const deploymentCredentialMode = credentialSource === 'deployment';
       if (
         initial.mode !== 'api' ||
         protocol === 'azure' ||
         protocol === 'ollama' ||
-        missingByokModelFetchFields(initial, protocol).length > 0 ||
-        !isValidApiBaseUrl(initial.baseUrl)
+        (
+          !deploymentCredentialMode &&
+          (
+            missingByokModelFetchFields(initial, protocol).length > 0 ||
+            !isValidApiBaseUrl(initial.baseUrl)
+          )
+        )
       ) {
         return null;
       }
       return providerModelsCacheKey(
         protocol,
-        initial.baseUrl,
-        initial.apiKey,
+        deploymentCredentialMode ? '' : initial.baseUrl,
+        deploymentCredentialMode ? '' : initial.apiKey,
         initial.apiVersion ?? '',
+        credentialSource,
+        deploymentCredentialMode ? deploymentProviderModelsFingerprint : '',
       );
     });
   const agentTestAbortRef = useRef<AbortController | null>(null);
@@ -1839,16 +1881,23 @@ export function SettingsDialog({
     };
     try {
       const result = await testApiProvider(
-        {
-          protocol: apiProtocol,
-          baseUrl: cfg.baseUrl,
-          apiKey: cleanByokApiKey(cfg.apiKey),
-          model: cfg.model,
-          apiVersion:
-            apiProtocol === 'azure'
-              ? cfg.apiVersion?.trim() || undefined
-              : undefined,
-        },
+        isDeploymentCredentialMode
+          ? {
+              protocol: 'openai',
+              credentialSource: 'deployment',
+              model: cfg.model,
+            }
+          : {
+              protocol: apiProtocol,
+              credentialSource: 'user',
+              baseUrl: cfg.baseUrl,
+              apiKey: cleanByokApiKey(cfg.apiKey),
+              model: cfg.model,
+              apiVersion:
+                apiProtocol === 'azure'
+                  ? cfg.apiVersion?.trim() || undefined
+                  : undefined,
+            },
         controller.signal,
       );
       if (controller.signal.aborted) return;
@@ -2017,11 +2066,15 @@ export function SettingsDialog({
     }
     const cacheKey = providerModelsCacheKey(
       apiProtocol,
-      cfg.baseUrl,
-      cfg.apiKey,
+      isDeploymentCredentialMode ? '' : cfg.baseUrl,
+      isDeploymentCredentialMode ? '' : cfg.apiKey,
       cfg.apiVersion ?? '',
+      isDeploymentCredentialMode ? 'deployment' : 'user',
+      isDeploymentCredentialMode ? deploymentProviderModelsFingerprint : '',
     );
-    const cachedModels = activeProviderModelsCache[cacheKey];
+    const cachedModels = shouldCacheProviderModels
+      ? activeProviderModelsCache[cacheKey]
+      : undefined;
     if (cachedModels) {
       trackModelsFetchResult(
         {
@@ -2055,11 +2108,17 @@ export function SettingsDialog({
     };
     try {
       const result = await fetchProviderModels(
-        {
-          protocol: apiProtocol,
-          baseUrl: cfg.baseUrl,
-          apiKey: cleanByokApiKey(cfg.apiKey),
-        },
+        isDeploymentCredentialMode
+          ? {
+              protocol: 'openai',
+              credentialSource: 'deployment',
+            }
+          : {
+              protocol: apiProtocol,
+              credentialSource: 'user',
+              baseUrl: cfg.baseUrl,
+              apiKey: cleanByokApiKey(cfg.apiKey),
+            },
         controller.signal,
       );
       if (controller.signal.aborted) return;
@@ -2067,7 +2126,7 @@ export function SettingsDialog({
         clearIfStale();
         return;
       }
-      if (result.ok && result.models?.length) {
+      if (shouldCacheProviderModels && result.ok && result.models?.length) {
         activeSetProviderModelsCache((prev) => ({
           ...prev,
           [cacheKey]: result.models ?? [],
@@ -2196,6 +2255,8 @@ export function SettingsDialog({
   };
 
   const apiProtocol = cfg.apiProtocol ?? 'anthropic';
+  const isDeploymentCredentialMode =
+    apiProtocol === 'openai' && cfg.apiCredentialSource === 'deployment';
   const apiKeyConsoleLink = API_KEY_CONSOLE_LINKS[apiProtocol];
   const apiProtocolTabGroups = [
     {
@@ -2209,8 +2270,8 @@ export function SettingsDialog({
       tabs: API_PROTOCOL_TABS.filter((tab) => GATEWAY_API_PROTOCOLS.has(tab.id)),
     },
   ];
-  const baseUrlValid = isValidApiBaseUrl(cfg.baseUrl);
-  const baseUrlInvalid = Boolean(cfg.baseUrl.trim() && !baseUrlValid);
+  const baseUrlValid = isDeploymentCredentialMode || isValidApiBaseUrl(cfg.baseUrl);
+  const baseUrlInvalid = !isDeploymentCredentialMode && Boolean(cfg.baseUrl.trim() && !baseUrlValid);
   const byokRequiredLabel = (field: ByokRequiredField): string => {
     switch (field) {
       case 'api_key':
@@ -2487,15 +2548,18 @@ export function SettingsDialog({
         );
   const selectedProvider = selectedProviderIndex >= 0 ? protocolProviders[selectedProviderIndex] : undefined;
   const showProviderPreset =
-    protocolProviders.length > 0 && !isFixedOriginGateway(apiProtocol);
+    !isDeploymentCredentialMode &&
+    protocolProviders.length > 0 &&
+    !isFixedOriginGateway(apiProtocol);
   // Fixed-origin gateways resolve their Base URL automatically; nothing for the
   // user to edit, so hide the field entirely.
-  const showBaseUrlField = !isFixedOriginGateway(apiProtocol);
+  const showBaseUrlField =
+    !isDeploymentCredentialMode && !isFixedOriginGateway(apiProtocol);
   const byokRequiresApiKey = byokProviderRequiresApiKey(
     apiProtocol,
     selectedProvider,
     cfg.baseUrl,
-  );
+  ) && !isDeploymentCredentialMode;
   const byokFirstPartyBaseUrl = useMemo(
     () => byokFirstPartyBaseUrlHint(
       apiProtocol,
@@ -2515,6 +2579,7 @@ export function SettingsDialog({
       },
       {
         requiresApiKey: byokRequiresApiKey,
+        requiresBaseUrl: !isDeploymentCredentialMode,
         keyValidationBaseUrl: byokKeyValidationBaseUrl,
       },
     ),
@@ -2525,6 +2590,7 @@ export function SettingsDialog({
       cfg.apiKey,
       cfg.baseUrl,
       cfg.model,
+      isDeploymentCredentialMode,
     ],
   );
   const byokBlockingDraftIssues = useMemo(
@@ -2544,6 +2610,7 @@ export function SettingsDialog({
       },
       {
         requiresApiKey: byokRequiresApiKey,
+        requiresBaseUrl: !isDeploymentCredentialMode,
         requireModel: false,
         keyValidationBaseUrl: byokKeyValidationBaseUrl,
       },
@@ -2555,19 +2622,40 @@ export function SettingsDialog({
       cfg.apiKey,
       cfg.baseUrl,
       cfg.model,
+      isDeploymentCredentialMode,
     ],
   );
   const providerModelsKey = useMemo(
     () => providerModelsCacheKey(
       apiProtocol,
+      isDeploymentCredentialMode ? '' : cfg.baseUrl,
+      isDeploymentCredentialMode ? '' : cfg.apiKey,
+      cfg.apiVersion ?? '',
+      isDeploymentCredentialMode ? 'deployment' : 'user',
+      isDeploymentCredentialMode ? deploymentProviderModelsFingerprint : '',
+    ),
+    [
+      apiProtocol,
       cfg.baseUrl,
       cfg.apiKey,
-      cfg.apiVersion ?? '',
-    ),
-    [apiProtocol, cfg.baseUrl, cfg.apiKey, cfg.apiVersion],
+      cfg.apiVersion,
+      deploymentProviderModelsFingerprint,
+      isDeploymentCredentialMode,
+    ],
   );
+  const shouldCacheProviderModels = canCacheProviderModels(
+    isDeploymentCredentialMode ? 'deployment' : 'user',
+  );
+  const fetchedProviderModelsResult =
+    providerModelsState.status === 'done' &&
+    providerModelsState.cacheKey === providerModelsKey &&
+    providerModelsState.result.ok
+      ? providerModelsState.result.models ?? []
+      : [];
   const fetchedApiModelOptions =
-    activeProviderModelsCache[providerModelsKey] ?? [];
+    shouldCacheProviderModels
+      ? activeProviderModelsCache[providerModelsKey] ?? fetchedProviderModelsResult
+      : fetchedProviderModelsResult;
   const commitProviderModelsInputs = () => {
     if (
       byokFirstPartyBaseUrl?.hostTypo ||
@@ -2656,7 +2744,13 @@ export function SettingsDialog({
     // debounce-commit — fetch as soon as the tab is selected. Every other
     // protocol waits until the key/baseUrl inputs are committed (on blur) so we
     // don't fire on each keystroke.
-    if (apiProtocol !== 'aihubmix' && providerModelsCommittedKey !== providerModelsKey) return;
+    if (
+      !isDeploymentCredentialMode &&
+      apiProtocol !== 'aihubmix' &&
+      providerModelsCommittedKey !== providerModelsKey
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       void handleFetchProviderModels({ silent: true });
     }, 300);
@@ -2671,6 +2765,7 @@ export function SettingsDialog({
     byokModelFetchDraftValidation,
     providerModelsCommittedKey,
     providerModelsKey,
+    isDeploymentCredentialMode,
     visualStabilityMode,
   ]);
   const currentProviderModelsResult =
@@ -4149,6 +4244,7 @@ export function SettingsDialog({
                     !byokFirstPartyBaseUrl?.hostTypo &&
                     canRunProviderConnectionTest(cfg, {
                       requiresApiKey: byokRequiresApiKey,
+                      requiresBaseUrl: !isDeploymentCredentialMode,
                     })
                   }
                   labels={{
@@ -4206,48 +4302,50 @@ export function SettingsDialog({
                   }}
                 />
               ) : null}
-              <ByokKeyField
-                apiKey={cfg.apiKey}
-                apiKeyConsoleLink={apiKeyConsoleLink}
-                apiProtocol={apiProtocol}
-                inputRef={apiKeyInputRef}
-                labels={{
-                  apiHint: t('settings.apiHint'),
-                  apiKey: t('settings.apiKey'),
-                  apiKeyCleaned: t('settings.apiKeyCleaned'),
-                  apiKeyGetLink: t('settings.apiKeyGetLink', {
-                    host: apiKeyConsoleLink.host,
-                  }),
-                  apiKeyInvalid: t('settings.apiKeyInvalid'),
-                  hide: t('settings.hide'),
-                  hideKey: t('settings.hideKey'),
-                  required: t('settings.required'),
-                  show: t('settings.show'),
-                  showKey: t('settings.showKey'),
-                }}
-                requiresApiKey={byokRequiresApiKey}
-                showApiKeyInvalid={Boolean(
-                  apiKeyFieldAuthFailed ||
-                    byokPreconditionNotice?.field === 'api_key' ||
-                    apiKeyDraftInvalid,
-                )}
-                showApiKey={showApiKey}
-                onBlur={onByokKeyCommit}
-                onChange={(value) => updateApiConfig({ apiKey: value })}
-                onFocus={() => {
-                  const byokProviderId = byokProtocolToTracking(apiProtocol);
-                  if (byokProviderId) {
-                    trackSettingsByokFieldClick(analytics.track, {
-                      page_name: 'settings',
-                      area: 'configure_execution_mode_byok',
-                      element: 'api_key',
-                      provider_id: byokProviderId,
-                      has_value: Boolean(cfg.apiKey?.trim()),
-                    });
-                  }
-                }}
-                onToggleShowApiKey={() => setShowApiKey((v) => !v)}
-              />
+              {!isDeploymentCredentialMode ? (
+                <ByokKeyField
+                  apiKey={cfg.apiKey}
+                  apiKeyConsoleLink={apiKeyConsoleLink}
+                  apiProtocol={apiProtocol}
+                  inputRef={apiKeyInputRef}
+                  labels={{
+                    apiHint: t('settings.apiHint'),
+                    apiKey: t('settings.apiKey'),
+                    apiKeyCleaned: t('settings.apiKeyCleaned'),
+                    apiKeyGetLink: t('settings.apiKeyGetLink', {
+                      host: apiKeyConsoleLink.host,
+                    }),
+                    apiKeyInvalid: t('settings.apiKeyInvalid'),
+                    hide: t('settings.hide'),
+                    hideKey: t('settings.hideKey'),
+                    required: t('settings.required'),
+                    show: t('settings.show'),
+                    showKey: t('settings.showKey'),
+                  }}
+                  requiresApiKey={byokRequiresApiKey}
+                  showApiKeyInvalid={Boolean(
+                    apiKeyFieldAuthFailed ||
+                      byokPreconditionNotice?.field === 'api_key' ||
+                      apiKeyDraftInvalid,
+                  )}
+                  showApiKey={showApiKey}
+                  onBlur={onByokKeyCommit}
+                  onChange={(value) => updateApiConfig({ apiKey: value })}
+                  onFocus={() => {
+                    const byokProviderId = byokProtocolToTracking(apiProtocol);
+                    if (byokProviderId) {
+                      trackSettingsByokFieldClick(analytics.track, {
+                        page_name: 'settings',
+                        area: 'configure_execution_mode_byok',
+                        element: 'api_key',
+                        provider_id: byokProviderId,
+                        has_value: Boolean(cfg.apiKey?.trim()),
+                      });
+                    }
+                  }}
+                  onToggleShowApiKey={() => setShowApiKey((v) => !v)}
+                />
+              ) : null}
               {showBaseUrlField ? (
                 <ByokProviderBaseUrl
                   apiProtocol={apiProtocol}

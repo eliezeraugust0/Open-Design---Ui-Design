@@ -32,7 +32,18 @@ import {
 } from '../integrations/aihubmix.js';
 import { isSafeId as isSafeProjectId } from '../projects.js';
 import { projectKindToTracking } from '@open-design/contracts/analytics';
+import type { ConnectionTestProtocol } from '@open-design/contracts/api/connectionTest';
 import { proxyDispatcherRequestInit, validateBaseUrlResolved } from '../connectionTest.js';
+import {
+  deploymentProviderConfig,
+  resolveDeploymentProviderProfile,
+  resolveProviderCredentialSource,
+  type DeploymentProviderProfile,
+} from '../deployment-provider.js';
+import {
+  deploymentProviderRunMetadata,
+  type DeploymentProviderRunMetadataResult,
+} from '../deployment-provider-run-session.js';
 import { googleStreamGenerateContentUrl } from '../integrations/google-models.js';
 import { createRoleMarkerGuard } from '../role-marker-guard.js';
 import { authorizeReasoningEgress, sendReasoningEgressDenial } from '../reasoning-egress.js';
@@ -54,6 +65,20 @@ const FEEDBACK_REASON_ALLOWLIST: ReadonlySet<string> = new Set([
   'missed_design_system',
   'other',
 ]);
+
+const PROVIDER_PROTOCOLS: ReadonlySet<ConnectionTestProtocol> = new Set([
+  'anthropic',
+  'openai',
+  'azure',
+  'google',
+  'ollama',
+  'senseaudio',
+  'aihubmix',
+]);
+
+function isProviderProtocol(value: unknown): value is ConnectionTestProtocol {
+  return typeof value === 'string' && PROVIDER_PROTOCOLS.has(value as ConnectionTestProtocol);
+}
 
 export interface RegisterChatRoutesDeps extends RouteDeps<'db' | 'design' | 'http' | 'chat' | 'agents' | 'critique' | 'validation' | 'lifecycle' | 'paths' | 'telemetry'> {}
 
@@ -81,6 +106,33 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
         409,
         'PLUGIN_REQUIRES_DAEMON',
         'Plugin runs must go through POST /api/runs so the daemon can resolve and pin the applied plugin snapshot.',
+      );
+      return true;
+    }
+    return false;
+  };
+
+  const rejectInvalidCredentialSource = (value: unknown, res: any) => {
+    const credentialSource = resolveProviderCredentialSource(value);
+    if (!credentialSource) {
+      sendApiError(res, 400, 'BAD_REQUEST', 'credentialSource must be user or deployment');
+      return null;
+    }
+    return credentialSource;
+  };
+
+  const rejectNonOpenAiDeploymentCredentialSource = (body: Record<string, unknown>, res: any): boolean => {
+    const credentialSource = resolveProviderCredentialSource(body.credentialSource);
+    if (!credentialSource) {
+      sendApiError(res, 400, 'BAD_REQUEST', 'credentialSource must be user or deployment');
+      return true;
+    }
+    if (credentialSource === 'deployment') {
+      sendApiError(
+        res,
+        400,
+        'BAD_REQUEST',
+        'Deployment provider mode currently supports OpenAI-compatible provider routes only.',
       );
       return true;
     }
@@ -212,10 +264,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
     res.on('close', abortIfResponseClosed);
     const body = req.body || {};
     const protocol = body.protocol;
-    if (
-      typeof protocol !== 'string' ||
-      !['anthropic', 'openai', 'azure', 'google', 'ollama', 'senseaudio', 'aihubmix'].includes(protocol)
-    ) {
+    if (!isProviderProtocol(protocol)) {
       return sendApiError(
         res,
         400,
@@ -223,15 +272,27 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
         'protocol must be one of anthropic|openai|azure|google|ollama|senseaudio|aihubmix',
       );
     }
+    const credentialSource = rejectInvalidCredentialSource(body.credentialSource, res);
+    if (!credentialSource) return;
+    let effectiveBaseUrl = typeof body.baseUrl === 'string' ? body.baseUrl : '';
+    let effectiveApiKey = typeof body.apiKey === 'string' ? body.apiKey : '';
+    let allowPrivateNetworkBaseUrl = false;
+    if (credentialSource === 'deployment') {
+      const resolved = resolveDeploymentProviderProfile(protocol);
+      if (!resolved.ok) {
+        return sendApiError(res, resolved.status, resolved.code, resolved.message);
+      }
+      effectiveBaseUrl = resolved.profile.baseUrl;
+      effectiveApiKey = resolved.profile.apiKey;
+      allowPrivateNetworkBaseUrl = resolved.profile.allowPrivateNetworkBaseUrl;
+    }
     // AIHubMix's catalogue (GET /api/v1/models?type=llm) is public, so its
     // model list loads without a key. Every other protocol needs the key to
     // hit its /v1/models endpoint.
     const apiKeyRequired = protocol !== 'aihubmix';
     if (
-      typeof body.baseUrl !== 'string' ||
-      typeof body.apiKey !== 'string' ||
-      !body.baseUrl.trim() ||
-      (apiKeyRequired && !body.apiKey.trim())
+      !effectiveBaseUrl.trim() ||
+      (apiKeyRequired && !effectiveApiKey.trim())
     ) {
       return sendApiError(
         res,
@@ -244,7 +305,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
       policy: body.reasoningExecution,
       routeKind: 'provider_models',
       provider: protocol,
-      resolvedBaseUrl: body.baseUrl,
+      resolvedBaseUrl: effectiveBaseUrl,
     });
     if (reasoningDenial) return sendReasoningEgressDenial(res, reasoningDenial);
     try {
@@ -252,12 +313,13 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
       try {
         const result = await listProviderModels({
           protocol,
-          baseUrl: body.baseUrl,
-          apiKey: body.apiKey,
+          baseUrl: effectiveBaseUrl,
+          apiKey: effectiveApiKey,
           apiVersion:
             typeof body.apiVersion === 'string' ? body.apiVersion : undefined,
           signal: controller.signal,
           requestInit: proxyDispatcher.requestInit,
+          allowPrivateNetworkBaseUrl,
         });
         return res.json(result);
       } finally {
@@ -272,6 +334,10 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
       req.off('close', abortIfRequestAborted);
       res.off('close', abortIfResponseClosed);
     }
+  });
+
+  app.get('/api/provider-orchestrator/config', (_req, res) => {
+    res.json(deploymentProviderConfig());
   });
 
   app.post('/api/test/connection', async (req, res) => {
@@ -291,8 +357,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
       if (body.mode === 'provider') {
         const protocol = body.protocol;
         if (
-          typeof protocol !== 'string' ||
-          !['anthropic', 'openai', 'azure', 'google', 'ollama', 'senseaudio', 'aihubmix'].includes(protocol)
+          !isProviderProtocol(protocol)
         ) {
           return sendApiError(
             res,
@@ -301,12 +366,27 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
             'protocol must be one of anthropic|openai|azure|google|ollama|senseaudio|aihubmix',
           );
         }
+        const credentialSource = rejectInvalidCredentialSource(body.credentialSource, res);
+        if (!credentialSource) return;
+        let effectiveBaseUrl = typeof body.baseUrl === 'string' ? body.baseUrl : '';
+        let effectiveApiKey = typeof body.apiKey === 'string' ? body.apiKey : '';
+        let allowPrivateNetworkBaseUrl = false;
+        let metadata: Record<string, unknown> | undefined;
+        let deploymentProfile: DeploymentProviderProfile | null = null;
+        if (credentialSource === 'deployment') {
+          const resolved = resolveDeploymentProviderProfile(protocol);
+          if (!resolved.ok) {
+            return sendApiError(res, resolved.status, resolved.code, resolved.message);
+          }
+          effectiveBaseUrl = resolved.profile.baseUrl;
+          effectiveApiKey = resolved.profile.apiKey;
+          allowPrivateNetworkBaseUrl = resolved.profile.allowPrivateNetworkBaseUrl;
+          deploymentProfile = resolved.profile;
+        }
         if (
-          typeof body.baseUrl !== 'string' ||
-          typeof body.apiKey !== 'string' ||
           typeof body.model !== 'string' ||
-          !body.baseUrl.trim() ||
-          !body.apiKey.trim() ||
+          !effectiveBaseUrl.trim() ||
+          !effectiveApiKey.trim() ||
           !body.model.trim()
         ) {
           return sendApiError(
@@ -316,23 +396,39 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
             'baseUrl, apiKey, and model are required',
           );
         }
+        if (deploymentProfile) {
+          const runMetadata = await deploymentProviderRunMetadata(
+            deploymentProfile,
+            {
+              ...(body as Record<string, unknown>),
+              providerRunPurpose: body.providerRunPurpose ?? 'connection-test',
+            },
+            controller.signal,
+          );
+          if (!runMetadata.ok) {
+            return sendApiError(res, runMetadata.status, runMetadata.code, runMetadata.message);
+          }
+          metadata = runMetadata.metadata;
+        }
         const reasoningDenial = authorizeReasoningEgress({
           policy: body.reasoningExecution,
           routeKind: 'connection_test',
           provider: protocol,
-          resolvedBaseUrl: body.baseUrl,
+          resolvedBaseUrl: effectiveBaseUrl,
           model: body.model,
         });
         if (reasoningDenial) return sendReasoningEgressDenial(res, reasoningDenial);
         try {
           const result = await testProviderConnection({
             protocol,
-            baseUrl: body.baseUrl,
-            apiKey: body.apiKey,
+            baseUrl: effectiveBaseUrl,
+            apiKey: effectiveApiKey,
             model: body.model,
             apiVersion:
               typeof body.apiVersion === 'string' ? body.apiVersion : undefined,
+            ...(metadata ? { metadata } : {}),
             signal: controller.signal,
+            allowPrivateNetworkBaseUrl,
           });
           return res.json(result);
         } catch (err: any) {
@@ -433,16 +529,26 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
   // providers. This keeps BYOK setup zero-config for local users at the cost of
   // one local streaming hop through the daemon.
 
-  const redactAuthTokens = (text: string) =>
-    text.replace(/Bearer [A-Za-z0-9_\-.+/=]+/g, 'Bearer [REDACTED]');
+  const redactAuthTokens = (text: string, exactSecrets: Array<string | undefined | null> = []) => {
+    let redacted = text.replace(/Bearer [A-Za-z0-9_\-.+/=]+/g, 'Bearer [REDACTED]');
+    for (const secret of exactSecrets) {
+      if (!secret) continue;
+      redacted = redacted.split(secret).join('[REDACTED]');
+    }
+    return redacted;
+  };
 
   // DNS-aware wrapper. The sync `validateBaseUrl` only inspects the literal
   // hostname string, so a public DNS name pointing at an internal address
   // (`internal.example.com → 10.0.0.5`) still passes. We delegate to
   // `validateBaseUrlResolved` here so every proxy/stream handler runs the
-  // same resolved-IP check before issuing the upstream request.
-  const validateExternalApiBaseUrl = (baseUrl: string) => {
-    return validateBaseUrlResolved(baseUrl);
+  // same resolved-IP check before issuing the upstream request. Deployment
+  // provider routes may pass a narrower administrator-configured allowance.
+  const validateExternalApiBaseUrl = (
+    baseUrl: string,
+    options: { allowPrivateNetwork?: boolean } = {},
+  ) => {
+    return validateBaseUrlResolved(baseUrl, undefined, options);
   };
 
   const proxyErrorCode = (status: number) => {
@@ -930,6 +1036,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
     /** @type {Partial<ProxyStreamRequest>} */
     const proxyBody = req.body || {};
     if (rejectProxyPluginContext(proxyBody, res)) return;
+    if (rejectNonOpenAiDeploymentCredentialSource(proxyBody, res)) return;
     const { baseUrl, apiKey, model, systemPrompt, messages, maxTokens } =
       proxyBody;
     if (!baseUrl || !apiKey || !model) {
@@ -978,7 +1085,42 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
     if (rejectProxyPluginContext(proxyBody, res)) return;
     const { baseUrl, apiKey, model, systemPrompt, messages, maxTokens } =
       proxyBody;
-    if (!baseUrl || !apiKey || !model) {
+    const credentialSource = rejectInvalidCredentialSource(proxyBody.credentialSource, res);
+    if (!credentialSource) return;
+    let effectiveBaseUrl = typeof baseUrl === 'string' ? baseUrl : '';
+    let effectiveApiKey = typeof apiKey === 'string' ? apiKey : '';
+    let allowPrivateNetworkBaseUrl = false;
+    if (credentialSource === 'deployment') {
+      const resolved = resolveDeploymentProviderProfile('openai');
+      if (!resolved.ok) {
+        return sendApiError(res, resolved.status, resolved.code, resolved.message);
+      }
+      effectiveBaseUrl = resolved.profile.baseUrl;
+      effectiveApiKey = resolved.profile.apiKey;
+      allowPrivateNetworkBaseUrl = resolved.profile.allowPrivateNetworkBaseUrl;
+      const runSessionAbort = new AbortController();
+      const abortRunSession = (): void => {
+        if (!runSessionAbort.signal.aborted) runSessionAbort.abort();
+      };
+      res.on('close', abortRunSession);
+      let metadata: DeploymentProviderRunMetadataResult;
+      try {
+        metadata = await deploymentProviderRunMetadata(
+          resolved.profile,
+          proxyBody as Record<string, unknown>,
+          runSessionAbort.signal,
+        );
+      } finally {
+        res.off('close', abortRunSession);
+      }
+      if (!metadata.ok) {
+        return sendApiError(res, metadata.status, metadata.code, metadata.message);
+      }
+      if (metadata.metadata) {
+        proxyBody.metadata = metadata.metadata;
+      }
+    }
+    if (!effectiveBaseUrl || !effectiveApiKey || !model) {
       return sendApiError(
         res,
         400,
@@ -987,7 +1129,10 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
       );
     }
 
-    const validated = await validateExternalApiBaseUrl(baseUrl);
+    const validated = await validateExternalApiBaseUrl(
+      effectiveBaseUrl,
+      { allowPrivateNetwork: allowPrivateNetworkBaseUrl },
+    );
     if (validated.error) {
       return sendApiError(
         res,
@@ -1000,12 +1145,12 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
       policy: proxyBody.reasoningExecution,
       routeKind: 'proxy',
       provider: 'openai',
-      resolvedBaseUrl: baseUrl,
+      resolvedBaseUrl: effectiveBaseUrl,
       model,
     });
     if (reasoningDenial) return sendReasoningEgressDenial(res, reasoningDenial);
 
-    const url = appendVersionedApiPath(baseUrl, '/chat/completions');
+    const url = appendVersionedApiPath(effectiveBaseUrl, '/chat/completions');
     console.log(
       `[proxy:openai] ${req.method} ${validated.parsed!.hostname} model=${model}`,
     );
@@ -1018,6 +1163,9 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
     const payload: any = {
       model,
       messages: payloadMessages,
+      ...(proxyBody.metadata && typeof proxyBody.metadata === 'object'
+        ? { metadata: proxyBody.metadata }
+        : {}),
       ...buildOpenAIChatTokenParam(
         model,
         typeof maxTokens === 'number' && maxTokens > 0 ? maxTokens : 8192,
@@ -1035,7 +1183,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${effectiveApiKey}`,
           ...(validated.parsed!.hostname === 'openrouter.ai' ? {
             'HTTP-Referer': 'https://opendesign.dev',
             'X-Title': 'Open Design',
@@ -1048,11 +1196,11 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
       if (!response.ok) {
         const errorText = await response.text();
         console.error(
-          `[proxy:openai] upstream error: ${response.status} ${redactAuthTokens(errorText)}`,
+          `[proxy:openai] upstream error: ${response.status} ${redactAuthTokens(errorText, [effectiveApiKey])}`,
         );
         sendProxyError(sse, `Upstream error: ${response.status}`, {
           code: proxyErrorCode(response.status),
-          details: errorText,
+          details: redactAuthTokens(errorText, [effectiveApiKey]),
           retryable: response.status === 429 || response.status >= 500,
         });
         return sse.end();
@@ -1099,6 +1247,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
     /** @type {Partial<ProxyStreamRequest>} */
     const proxyBody = req.body || {};
     if (rejectProxyPluginContext(proxyBody, res)) return;
+    if (rejectNonOpenAiDeploymentCredentialSource(proxyBody, res)) return;
     const { baseUrl, apiKey, model, systemPrompt, messages, maxTokens, apiVersion } =
       proxyBody;
     if (!baseUrl || !apiKey || !model) {
@@ -1261,6 +1410,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
     /** @type {Partial<ProxyStreamRequest>} */
     const proxyBody = req.body || {};
     if (rejectProxyPluginContext(proxyBody, res)) return;
+    if (rejectNonOpenAiDeploymentCredentialSource(proxyBody, res)) return;
     const { baseUrl, apiKey, model, systemPrompt, messages, maxTokens } = proxyBody;
     if (!apiKey || !model) {
       return sendApiError(
@@ -1307,6 +1457,7 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
   app.post('/api/proxy/ollama/stream', async (req, res) => {
     const proxyBody = req.body || {};
     if (rejectProxyPluginContext(proxyBody, res)) return;
+    if (rejectNonOpenAiDeploymentCredentialSource(proxyBody, res)) return;
     const { baseUrl, apiKey, model, systemPrompt, messages, maxTokens } = proxyBody;
     if (!apiKey || !model) {
       return sendApiError(res, 400, 'BAD_REQUEST', 'apiKey and model are required');

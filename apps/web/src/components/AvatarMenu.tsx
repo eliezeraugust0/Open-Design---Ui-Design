@@ -7,10 +7,15 @@ import { useT } from '../i18n';
 import { AgentIcon } from './AgentIcon';
 import { RemixIcon } from './RemixIcon';
 import { SearchableModelSelect } from './modelOptions';
-import type { AgentInfo, AppConfig, ExecMode, ProviderModelOption } from '../types';
+import type { AgentInfo, AppConfig, DeploymentProviderConfig, ExecMode, ProviderModelOption } from '../types';
 import { SUGGESTED_MODELS_BY_PROTOCOL } from '../state/apiProtocols';
 import { KNOWN_PROVIDERS } from '../state/config';
-import { mergeProviderModelOptions, providerModelsCacheKey } from './SettingsDialog';
+import {
+  canCacheProviderModels,
+  deploymentProviderModelsCacheFingerprint,
+  mergeProviderModelOptions,
+  providerModelsCacheKey,
+} from './SettingsDialog';
 import { apiProtocolLabel } from '../utils/apiProtocol';
 import { fetchProviderModels } from '../providers/provider-models';
 import { isMacPlatform } from '../utils/platform';
@@ -18,6 +23,7 @@ import { amrConsoleUrlForProfile } from '../runtime/amr-guidance';
 
 interface Props {
   config: AppConfig;
+  deploymentProviderConfig?: DeploymentProviderConfig | null;
   agents: AgentInfo[];
   daemonLive: boolean;
   onModeChange: (mode: ExecMode) => void;
@@ -46,6 +52,7 @@ function displayAgentName(agent: Pick<AgentInfo, 'id' | 'name'>): string {
  */
 export function AvatarMenu({
   config,
+  deploymentProviderConfig = null,
   agents,
   daemonLive,
   onModeChange,
@@ -71,10 +78,18 @@ export function AvatarMenu({
     });
   }
   const [discoveredProviderModels, setDiscoveredProviderModels] = useState<Record<string, ProviderModelOption[]>>({});
+  const [uncachedProviderModels, setUncachedProviderModels] = useState<{
+    key: string;
+    models: ProviderModelOption[];
+  } | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties | null>(null);
+
+  useEffect(() => {
+    if (!open) setUncachedProviderModels(null);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -196,6 +211,9 @@ export function AvatarMenu({
   )?.label;
 
   const apiProtocol = config.apiProtocol ?? 'openai';
+  const credentialSource = config.apiCredentialSource ?? 'user';
+  const deploymentProviderModelsFingerprint =
+    deploymentProviderModelsCacheFingerprint(deploymentProviderConfig);
   const byokProvider =
     KNOWN_PROVIDERS.find(
       (provider) =>
@@ -209,27 +227,39 @@ export function AvatarMenu({
     config.baseUrl ?? '',
     config.apiKey ?? '',
     config.apiVersion ?? '',
+    credentialSource,
+    credentialSource === 'deployment' ? deploymentProviderModelsFingerprint : '',
   );
-  const fetchedByokModels = providerModelsCache?.[byokProviderModelsKey] ?? discoveredProviderModels[byokProviderModelsKey] ?? [];
+  const shouldCacheProviderModels = canCacheProviderModels(credentialSource);
+  const fetchedByokModels = shouldCacheProviderModels
+    ? providerModelsCache?.[byokProviderModelsKey] ?? discoveredProviderModels[byokProviderModelsKey] ?? []
+    : uncachedProviderModels?.key === byokProviderModelsKey
+      ? uncachedProviderModels.models
+      : [];
 
   useEffect(() => {
     if (!open || config.mode !== 'api') return;
     if (fetchedByokModels.length > 0) return;
     if (apiProtocol === 'azure' || apiProtocol === 'ollama') return;
+    const credentialSource = config.apiCredentialSource ?? 'user';
     const baseUrl = config.baseUrl?.trim() ?? '';
     const apiKey = config.apiKey?.trim() ?? '';
-    if (!baseUrl || !apiKey) return;
+    if (credentialSource === 'deployment' && apiProtocol !== 'openai') return;
+    if (credentialSource !== 'deployment' && (!baseUrl || !apiKey)) return;
     let cancelled = false;
-    void fetchProviderModels({
-      protocol: apiProtocol,
-      baseUrl,
-      apiKey,
-    }).then((result) => {
+    const request = credentialSource === 'deployment'
+      ? { protocol: 'openai' as const, credentialSource: 'deployment' as const }
+      : { protocol: apiProtocol, credentialSource: 'user' as const, baseUrl, apiKey };
+    void fetchProviderModels(request).then((result) => {
       if (cancelled || !result.ok || !result.models?.length) return;
-      setDiscoveredProviderModels((current) => ({
-        ...current,
-        [byokProviderModelsKey]: result.models ?? [],
-      }));
+      if (shouldCacheProviderModels) {
+        setDiscoveredProviderModels((current) => ({
+          ...current,
+          [byokProviderModelsKey]: result.models ?? [],
+        }));
+      } else {
+        setUncachedProviderModels({ key: byokProviderModelsKey, models: result.models ?? [] });
+      }
     });
     return () => {
       cancelled = true;
@@ -240,8 +270,11 @@ export function AvatarMenu({
     apiProtocol,
     config.baseUrl,
     config.apiKey,
+    config.apiCredentialSource,
     byokProviderModelsKey,
     fetchedByokModels.length,
+    shouldCacheProviderModels,
+    uncachedProviderModels,
   ]);
 
   const byokModelOptions = mergeProviderModelOptions(

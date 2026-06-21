@@ -147,6 +147,7 @@ import type {
   ChatMessageFeedbackChange,
   Conversation,
   DesignSystemSummary,
+  DeploymentProviderConfig,
   OpenTabsState,
   Project,
   ProjectMetadata,
@@ -300,6 +301,7 @@ interface Props {
    */
   routeConversationId?: string | null;
   config: AppConfig;
+  deploymentProviderConfig?: DeploymentProviderConfig | null;
   agents: AgentInfo[];
   // Mentionable functional skills — already filtered by config.disabledSkills
   // upstream, so this drives only the chat composer's @-picker scope. For
@@ -828,6 +830,7 @@ export function ProjectView({
   routeFileName,
   routeConversationId = null,
   config,
+  deploymentProviderConfig = null,
   agents,
   skills,
   designTemplates,
@@ -4330,6 +4333,9 @@ export function ProjectView({
           },
         }, {
           projectId: project.id,
+          providerRunId: runConversationId,
+          providerOperationId: userMsg.id,
+          providerRunPurpose: 'chat-completion',
           // SenseAudio BYOK chat reads this to pre-fill the tool param's
           // default model. Prefer the live composer override; fall back
           // to the Settings default when the composer dropdown is on
@@ -6061,6 +6067,7 @@ export function ProjectView({
   const executionControls = (
     <AvatarMenu
       config={config}
+      deploymentProviderConfig={deploymentProviderConfig}
       agents={agents}
       daemonLive={daemonLive}
       onModeChange={onModeChange}
