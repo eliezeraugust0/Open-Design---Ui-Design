@@ -260,6 +260,10 @@ export function renderDesktopTemplate(template: string, values: DesktopTemplateV
     .replace(/@@ICON_PATH@@/g, values.iconName);
 }
 
+export function renderLinuxPackagedMainEntry(): string {
+  return 'import("@open-design/packaged").catch((error) => {\n  console.error("packaged entry failed", error);\n  process.exit(1);\n});\n';
+}
+
 export type AppImageProcessSnapshot = {
   pid: number;
   executable: string;
@@ -505,8 +509,7 @@ async function writeAssembledApp(
   };
   await writeFile(paths.assembledPackageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, "utf8");
 
-  const mainStub = `"use strict";\nrequire("@open-design/packaged");\n`;
-  await writeFile(paths.assembledMainEntryPath, mainStub, "utf8");
+  await writeFile(paths.assembledMainEntryPath, renderLinuxPackagedMainEntry(), "utf8");
 
   await writeFile(
     paths.packagedConfigPath,
@@ -982,6 +985,21 @@ function linuxDesktopStamp(config: ToolPackConfig): SidecarStamp {
   };
 }
 
+export function createLinuxDesktopLaunchEnv(
+  config: ToolPackConfig,
+  stamp: SidecarStamp,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env = createSidecarLaunchEnv({
+    base: join(config.roots.runtime.namespaceRoot, "runtime"),
+    contract: OPEN_DESIGN_SIDECAR_CONTRACT,
+    extraEnv: { ...baseEnv, [DESKTOP_LOG_ECHO_ENV]: "0" },
+    stamp,
+  });
+  delete env.ELECTRON_RUN_AS_NODE;
+  return env;
+}
+
 async function waitForMarker(markerPath: string, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -1037,12 +1055,7 @@ export async function startPackedLinuxApp(config: ToolPackConfig): Promise<Linux
     args,
     command: appImagePath,
     cwd: dirname(appImagePath),
-    env: createSidecarLaunchEnv({
-      base: join(config.roots.runtime.namespaceRoot, "runtime"),
-      contract: OPEN_DESIGN_SIDECAR_CONTRACT,
-      extraEnv: { ...process.env, [DESKTOP_LOG_ECHO_ENV]: "0" },
-      stamp,
-    }),
+    env: createLinuxDesktopLaunchEnv(config, stamp),
     logFd: null,
   });
 
