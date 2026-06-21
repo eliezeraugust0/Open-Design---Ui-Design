@@ -3738,6 +3738,10 @@ async function renderFalVideo(ctx: MediaContext, credentials: ProviderConfig, on
 
 async function renderComfyUIImage(ctx: MediaContext, credentials: ProviderConfig): Promise<RenderResult> {
   const baseUrl = (credentials.baseUrl || 'http://127.0.0.1:8188').replace(/\/$/, '');
+  const checkpoint =
+    process.env.OD_COMFYUI_CHECKPOINT?.trim()
+    || credentials.model?.trim()
+    || 'sd_xl_base_1.0.safetensors';
 
   const workflow: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
     '3': {
@@ -3757,7 +3761,7 @@ async function renderComfyUIImage(ctx: MediaContext, credentials: ProviderConfig
     },
     '4': {
       class_type: 'CheckpointLoaderSimple',
-      inputs: { ckpt_name: 'sd_xl_base_1.0.safetensors' },
+      inputs: { ckpt_name: checkpoint },
     },
     '5': {
       class_type: 'EmptyLatentImage',
@@ -3844,7 +3848,7 @@ async function renderComfyUIImage(ctx: MediaContext, credentials: ProviderConfig
 
   return {
     bytes,
-    providerNote: `comfyui · ${ctx.aspect || '1:1'} · ${bytes.length} bytes`,
+    providerNote: `comfyui · ${checkpoint} · ${ctx.aspect || '1:1'} · ${bytes.length} bytes`,
     suggestedExt: '.png',
   };
 }
