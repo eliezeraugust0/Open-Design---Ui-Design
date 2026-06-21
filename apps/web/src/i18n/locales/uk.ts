@@ -319,6 +319,11 @@ export const uk: Dict = {
   'settings.azureDeploymentModelHint': 'Для Azure OpenAI це поле використовується як назва розгортання в /openai/deployments/<model>. Введіть назву розгортання, створену в Azure.',
   'settings.azureModelFetchHint': 'Введіть назву розгортання з вашого ресурсу Azure. Розгортання Azure не можна отримати автоматично.',
   'settings.apiVersion': 'Версія API',
+  'settings.anthropicBaseUrlMode': 'Тип URL Anthropic',
+  'settings.anthropicBaseUrlModeRoot': 'Корінь API (додає /v1/messages)',
+  'settings.anthropicBaseUrlModeMessages': 'Повний endpoint Messages',
+  'settings.anthropicBaseUrlModeHint':
+    'Використовуйте корінь API для стандартних Anthropic-сумісних провайдерів. Повний endpoint вибирайте лише тоді, коли провайдер уже надає повний URL Messages.',
   'settings.byokImageModel': 'Модель генерації зображень',
   'settings.byokVideoModel': 'Модель генерації відео',
   'settings.byokVideoI2vHint': 'Модель «зображення у відео»: потрібне референсне зображення (інакше використовується найновіше зображення проєкту)',

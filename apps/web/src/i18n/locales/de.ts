@@ -319,6 +319,11 @@ export const de: Dict = {
   'settings.azureDeploymentModelHint': 'Fuer Azure OpenAI wird dieses Feld als Deployment-Name in /openai/deployments/<model> verwendet. Geben Sie den in Azure angelegten Deployment-Namen ein.',
   'settings.azureModelFetchHint': 'Gib den Bereitstellungsnamen deiner Azure-Ressource ein. Azure-Bereitstellungen können nicht automatisch abgerufen werden.',
   'settings.apiVersion': 'API-Version',
+  'settings.anthropicBaseUrlMode': 'Anthropic-URL-Typ',
+  'settings.anthropicBaseUrlModeRoot': 'API-Root (fuegt /v1/messages an)',
+  'settings.anthropicBaseUrlModeMessages': 'Vollstaendiger Messages-Endpunkt',
+  'settings.anthropicBaseUrlModeHint':
+    'Verwenden Sie API-Root fuer standardmaessige Anthropic-kompatible Anbieter. Waehlen Sie den vollstaendigen Endpunkt nur, wenn Ihr Anbieter bereits die komplette Messages-URL vorgibt.',
   'settings.byokImageModel': 'Bilderzeugungsmodell',
   'settings.byokVideoModel': 'Videoerzeugungsmodell',
   'settings.byokVideoI2vHint': 'Bild-zu-Video-Modell: Referenzbild erforderlich (sonst wird automatisch das neueste Projektbild verwendet)',

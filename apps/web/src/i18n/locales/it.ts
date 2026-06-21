@@ -319,6 +319,11 @@ export const it: Dict = {
   'settings.azureDeploymentModelHint': 'Per Azure OpenAI, questo campo viene utilizzato come nome del deployment in /openai/deployments/<model>. Inserisci il nome del deployment creato in Azure.',
   'settings.azureModelFetchHint': 'Inserisci il nome del deployment dalla tua risorsa Azure. I deployment Azure non possono essere recuperati automaticamente.',
   'settings.apiVersion': 'Versione API',
+  'settings.anthropicBaseUrlMode': 'Tipo di URL Anthropic',
+  'settings.anthropicBaseUrlModeRoot': 'Root API (aggiunge /v1/messages)',
+  'settings.anthropicBaseUrlModeMessages': 'Endpoint Messages completo',
+  'settings.anthropicBaseUrlModeHint':
+    'Usa la root API per i provider standard compatibili con Anthropic. Scegli l’endpoint completo solo quando il provider fornisce gia l’URL Messages completo.',
   'settings.byokImageModel': 'Modello di generazione immagini',
   'settings.byokVideoModel': 'Modello di generazione video',
   'settings.byokVideoI2vHint': 'Modello immagine-in-video: è richiesta un’immagine di riferimento (altrimenti viene usata l’ultima immagine del progetto)',

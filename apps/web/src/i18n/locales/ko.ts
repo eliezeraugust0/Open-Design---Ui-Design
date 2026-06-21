@@ -319,6 +319,11 @@ export const ko: Dict = {
   'settings.azureDeploymentModelHint': 'Azure OpenAI에서는 이 필드가 /openai/deployments/<model>의 배포 이름으로 사용됩니다. Azure에서 만든 배포 이름을 입력하세요.',
   'settings.azureModelFetchHint': 'Azure 리소스의 배포 이름을 입력하세요. Azure 배포는 자동으로 불러올 수 없습니다.',
   'settings.apiVersion': 'API 버전',
+  'settings.anthropicBaseUrlMode': 'Anthropic URL 유형',
+  'settings.anthropicBaseUrlModeRoot': 'API 루트(/v1/messages 추가)',
+  'settings.anthropicBaseUrlModeMessages': '전체 Messages endpoint',
+  'settings.anthropicBaseUrlModeHint':
+    '표준 Anthropic 호환 제공자에는 API 루트를 사용하세요. 제공자가 전체 Messages URL을 이미 제공하는 경우에만 전체 endpoint를 선택하세요.',
   'settings.byokImageModel': '이미지 생성 모델',
   'settings.byokVideoModel': '비디오 생성 모델',
   'settings.byokVideoI2vHint': '이미지→비디오 모델: 참조 이미지가 필요합니다(지정하지 않으면 프로젝트의 최신 이미지를 자동 사용)',

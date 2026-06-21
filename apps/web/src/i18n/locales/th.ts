@@ -319,6 +319,11 @@ export const th: Dict = {
   'settings.azureDeploymentModelHint': 'สำหรับ Azure OpenAI ฟิลด์นี้ใช้เป็นชื่อ Deployment ใน /openai/deployments/<model> ป้อนชื่อ Deployment ที่คุณสร้างใน Azure',
   'settings.azureModelFetchHint': 'กรอกชื่อ deployment จากทรัพยากร Azure ของคุณ Azure deployment ไม่สามารถดึงข้อมูลอัตโนมัติได้',
   'settings.apiVersion': 'เวอร์ชัน API',
+  'settings.anthropicBaseUrlMode': 'ประเภท URL ของ Anthropic',
+  'settings.anthropicBaseUrlModeRoot': 'ราก API (เพิ่ม /v1/messages)',
+  'settings.anthropicBaseUrlModeMessages': 'Messages endpoint แบบเต็ม',
+  'settings.anthropicBaseUrlModeHint':
+    'ใช้ราก API สำหรับผู้ให้บริการมาตรฐานที่เข้ากันได้กับ Anthropic เลือก endpoint แบบเต็มเฉพาะเมื่อผู้ให้บริการให้ URL Messages แบบเต็มมาแล้วเท่านั้น',
   'settings.byokImageModel': 'โมเดลสร้างภาพ',
   'settings.byokVideoModel': 'โมเดลสร้างวิดีโอ',
   'settings.byokVideoI2vHint': 'โมเดลภาพเป็นวิดีโอ: ต้องมีภาพอ้างอิง (หากไม่ระบุ จะใช้ภาพล่าสุดในโปรเจกต์โดยอัตโนมัติ)',

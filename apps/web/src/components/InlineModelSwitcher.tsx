@@ -459,8 +459,17 @@ export function InlineModelSwitcher({
         config.baseUrl,
         config.apiKey,
         config.apiVersion ?? '',
+        apiProtocol === 'anthropic'
+          ? config.anthropicBaseUrlMode ?? 'api-root'
+          : 'api-root',
       ),
-    [apiProtocol, config.apiKey, config.apiVersion, config.baseUrl],
+    [
+      apiProtocol,
+      config.anthropicBaseUrlMode,
+      config.apiKey,
+      config.apiVersion,
+      config.baseUrl,
+    ],
   );
   const fetchedApiModelOptions = providerModelsCache?.[providerModelsKey] ?? [];
 
@@ -487,6 +496,10 @@ export function InlineModelSwitcher({
       protocol: apiProtocol,
       baseUrl,
       apiKey: config.apiKey,
+      anthropicBaseUrlMode:
+        apiProtocol === 'anthropic'
+          ? config.anthropicBaseUrlMode ?? 'api-root'
+          : undefined,
     })
       .then((result) => {
         if (active && result.ok && result.models?.length) {

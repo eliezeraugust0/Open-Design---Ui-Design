@@ -319,6 +319,11 @@ export const ru: Dict = {
   'settings.azureDeploymentModelHint': 'Для Azure OpenAI это поле используется как имя развертывания в /openai/deployments/<model>. Укажите имя развертывания, созданного в Azure.',
   'settings.azureModelFetchHint': 'Введите имя развёртывания из вашего ресурса Azure. Развёртывания Azure нельзя получить автоматически.',
   'settings.apiVersion': 'Версия API',
+  'settings.anthropicBaseUrlMode': 'Тип URL Anthropic',
+  'settings.anthropicBaseUrlModeRoot': 'Корень API (добавляет /v1/messages)',
+  'settings.anthropicBaseUrlModeMessages': 'Полный endpoint Messages',
+  'settings.anthropicBaseUrlModeHint':
+    'Используйте корень API для стандартных Anthropic-совместимых провайдеров. Выбирайте полный endpoint только если провайдер уже выдает полный URL Messages.',
   'settings.byokImageModel': 'Модель генерации изображений',
   'settings.byokVideoModel': 'Модель генерации видео',
   'settings.byokVideoI2vHint': 'Модель «изображение в видео»: нужно референсное изображение (иначе используется последнее изображение проекта)',

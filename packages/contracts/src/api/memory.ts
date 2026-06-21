@@ -10,6 +10,7 @@
 // stays a plain `cat` / `editor` round trip — no DB, no fancy schema.
 
 import type { MemoryTreeNode } from './automations.js';
+import type { AnthropicBaseUrlMode } from './connectionTest';
 
 export type MemoryType = 'user' | 'feedback' | 'project' | 'reference';
 
@@ -239,6 +240,7 @@ export interface ExtractMemoryRequest {
     provider: MemoryExtractionProvider;
     apiKey?: string;
     baseUrl?: string;
+    anthropicBaseUrlMode?: AnthropicBaseUrlMode;
     /** Azure-only `?api-version=…` value. Ignored for other providers. */
     apiVersion?: string;
     /** Optional — the daemon prefers a fast/cheap default per protocol

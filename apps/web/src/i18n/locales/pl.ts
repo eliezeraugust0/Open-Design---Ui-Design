@@ -319,6 +319,11 @@ export const pl: Dict = {
   'settings.azureDeploymentModelHint': 'Dla Azure OpenAI to pole jest używane jako nazwa wdrożenia w /openai/deployments/<model>. Wpisz nazwę wdrożenia utworzonego w Azure.',
   'settings.azureModelFetchHint': 'Wprowadź nazwę wdrożenia z Twojego zasobu Azure. Wdrożeń Azure nie można pobrać automatycznie.',
   'settings.apiVersion': 'Wersja API',
+  'settings.anthropicBaseUrlMode': 'Typ URL Anthropic',
+  'settings.anthropicBaseUrlModeRoot': 'Root API (dodaje /v1/messages)',
+  'settings.anthropicBaseUrlModeMessages': 'Pelny endpoint Messages',
+  'settings.anthropicBaseUrlModeHint':
+    'Uzyj root API dla standardowych dostawcow zgodnych z Anthropic. Pelny endpoint wybierz tylko wtedy, gdy dostawca podaje juz kompletny URL Messages.',
   'settings.byokImageModel': 'Model generowania obrazów',
   'settings.byokVideoModel': 'Model generowania wideo',
   'settings.byokVideoI2vHint': 'Model obraz-na-wideo: wymagany obraz referencyjny (w innym razie użyty zostanie najnowszy obraz w projekcie)',

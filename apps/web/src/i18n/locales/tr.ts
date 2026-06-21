@@ -319,6 +319,11 @@ export const tr: Dict = {
   'settings.azureDeploymentModelHint': 'Azure OpenAI icin bu alan /openai/deployments/<model> icindeki dagitim adi olarak kullanilir. Azureda olusturdugunuz dagitim adini girin.',
   'settings.azureModelFetchHint': 'Azure kaynağınızdaki dağıtım adını girin. Azure dağıtımları otomatik olarak getirilemez.',
   'settings.apiVersion': 'API sürümü',
+  'settings.anthropicBaseUrlMode': 'Anthropic URL turu',
+  'settings.anthropicBaseUrlModeRoot': 'API koku (/v1/messages ekler)',
+  'settings.anthropicBaseUrlModeMessages': 'Tam Messages endpoint',
+  'settings.anthropicBaseUrlModeHint':
+    'Standart Anthropic uyumlu saglayicilar icin API kokunu kullanin. Tam endpointi yalnizca saglayiciniz zaten eksiksiz Messages URL verdiginde secin.',
   'settings.byokImageModel': 'Görüntü oluşturma modeli',
   'settings.byokVideoModel': 'Video oluşturma modeli',
   'settings.byokVideoI2vHint': 'Görüntüden videoya modeli: referans görüntü gerekir (belirtmezseniz projedeki en yeni görüntü kullanılır)',

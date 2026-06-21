@@ -319,6 +319,11 @@ export const hu: Dict = {
   'settings.azureDeploymentModelHint': 'Azure OpenAI esetén ez a mező a /openai/deployments/<model> deployment neveként szerepel. Add meg az Azure-ban létrehozott deployment nevét.',
   'settings.azureModelFetchHint': 'Add meg a telepítés nevét az Azure-erőforrásodból. Az Azure-telepítések nem kérhetők le automatikusan.',
   'settings.apiVersion': 'API-verzió',
+  'settings.anthropicBaseUrlMode': 'Anthropic URL-tipus',
+  'settings.anthropicBaseUrlModeRoot': 'API-gyoker (hozzaadja: /v1/messages)',
+  'settings.anthropicBaseUrlModeMessages': 'Teljes Messages vegpont',
+  'settings.anthropicBaseUrlModeHint':
+    'Szabvanyos Anthropic-kompatibilis szolgaltatoknal hasznalja az API-gyokeret. A teljes vegpontot csak akkor valassza, ha a szolgaltato mar a teljes Messages URL-t adja meg.',
   'settings.byokImageModel': 'Képgenerálási modell',
   'settings.byokVideoModel': 'Videógenerálási modell',
   'settings.byokVideoI2vHint': 'Kép-videó modell: referenciakép szükséges (különben a projekt legújabb képét használja automatikusan)',

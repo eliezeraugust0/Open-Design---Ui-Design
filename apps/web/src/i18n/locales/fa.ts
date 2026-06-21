@@ -319,6 +319,11 @@ export const fa: Dict = {
   'settings.azureDeploymentModelHint': 'در Azure OpenAI، این فیلد به عنوان نام استقرار در /openai/deployments/<model> استفاده می‌شود. نام استقراری را که در Azure ساخته‌اید وارد کنید.',
   'settings.azureModelFetchHint': 'نام deployment را از منبع Azure خود وارد کنید. deployment‌های Azure را نمی‌توان به‌صورت خودکار دریافت کرد.',
   'settings.apiVersion': 'نسخه API',
+  'settings.anthropicBaseUrlMode': 'نوع URL آنتروپیک',
+  'settings.anthropicBaseUrlModeRoot': 'ریشه API (افزودن /v1/messages)',
+  'settings.anthropicBaseUrlModeMessages': 'نقطه پایانی کامل Messages',
+  'settings.anthropicBaseUrlModeHint':
+    'برای ارائه‌دهندگان سازگار با آنتروپیک از ریشه API استفاده کنید. فقط وقتی ارائه‌دهنده شما URL کامل Messages را داده است، نقطه پایانی کامل را انتخاب کنید.',
   'settings.byokImageModel': 'مدل تولید تصویر',
   'settings.byokVideoModel': 'مدل تولید ویدیو',
   'settings.byokVideoI2vHint': 'مدل تصویر به ویدیو: تصویر مرجع لازم است (در غیر این صورت آخرین تصویر پروژه به‌طور خودکار استفاده می‌شود)',

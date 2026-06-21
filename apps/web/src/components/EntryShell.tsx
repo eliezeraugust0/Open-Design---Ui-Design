@@ -20,6 +20,7 @@ import {
 } from 'react';
 import {
   defaultScenarioPluginIdForProjectMetadata,
+  type AnthropicBaseUrlMode,
   type ChatSessionMode,
   type ConnectorDetail,
   type InstalledPluginRecord,
@@ -1043,12 +1044,14 @@ function OnboardingView({
     config.model.trim(),
     config.apiKey.trim(),
     config.apiVersion?.trim() ?? '',
+    apiProtocol === 'anthropic' ? config.anthropicBaseUrlMode ?? 'api-root' : '',
   ].join('\n');
   const providerModelsInputKey = providerModelsCacheKey(
     apiProtocol,
-    config.baseUrl,
-    config.apiKey,
-    config.apiVersion ?? '',
+    config.baseUrl.trim().replace(/\/+$/, ''),
+    config.apiKey.trim(),
+    config.apiVersion?.trim() ?? '',
+    apiProtocol === 'anthropic' ? config.anthropicBaseUrlMode ?? 'api-root' : '',
   );
   providerModelAutoSelectRef.current = {
     model: config.model,
@@ -1442,6 +1445,7 @@ function OnboardingView({
       baseUrl: config.baseUrl,
       model: config.model,
       apiVersion: config.apiVersion ?? '',
+      anthropicBaseUrlMode: config.anthropicBaseUrlMode ?? 'api-root',
       apiProviderBaseUrl: config.apiProviderBaseUrl ?? null,
     };
     const nextProtocolConfig: ApiProtocolConfig = {
@@ -1456,6 +1460,10 @@ function OnboardingView({
       baseUrl: nextProtocolConfig.baseUrl,
       model: nextProtocolConfig.model,
       apiVersion: protocol === 'azure' ? (nextProtocolConfig.apiVersion ?? '') : '',
+      anthropicBaseUrlMode:
+        protocol === 'anthropic'
+          ? (nextProtocolConfig.anthropicBaseUrlMode ?? 'api-root')
+          : undefined,
       apiProviderBaseUrl: nextProtocolConfig.apiProviderBaseUrl ?? null,
       apiProtocolConfigs: {
         ...(config.apiProtocolConfigs ?? {}),
@@ -1925,6 +1933,10 @@ function OnboardingView({
         baseUrl: config.baseUrl,
         apiKey: config.apiKey,
         model: config.model,
+        anthropicBaseUrlMode:
+          apiProtocol === 'anthropic'
+            ? (config.anthropicBaseUrlMode ?? 'api-root')
+            : undefined,
         apiVersion:
           apiProtocol === 'azure'
             ? config.apiVersion?.trim() || undefined
@@ -1971,6 +1983,10 @@ function OnboardingView({
         protocol: apiProtocol,
         baseUrl: config.baseUrl,
         apiKey: config.apiKey,
+        anthropicBaseUrlMode:
+          apiProtocol === 'anthropic'
+            ? (config.anthropicBaseUrlMode ?? 'api-root')
+            : undefined,
       });
       if (result.ok && result.models?.length) {
         selectFirstProviderModelWhenEmpty(result.models, inputKey);
@@ -2248,6 +2264,7 @@ function OnboardingView({
                     apiProtocol={apiProtocol}
                     apiKey={config.apiKey}
                     baseUrl={config.baseUrl}
+                    anthropicBaseUrlMode={config.anthropicBaseUrlMode ?? 'api-root'}
                     model={config.model}
                     selectedProvider={selectedProvider}
                     providerOptions={byokProviderOptions}
@@ -2273,6 +2290,9 @@ function OnboardingView({
                     }}
                     onBaseUrlChange={(baseUrl) =>
                       updateApiConfig({ baseUrl, apiProviderBaseUrl: null })
+                    }
+                    onAnthropicBaseUrlModeChange={(anthropicBaseUrlMode) =>
+                      updateApiConfig({ anthropicBaseUrlMode })
                     }
                     modelOptions={byokModelOptions}
                     testState={visibleProviderTestState}
@@ -2545,6 +2565,7 @@ function OnboardingByokSetupPanel({
   apiProtocol,
   apiKey,
   baseUrl,
+  anthropicBaseUrlMode,
   model,
   selectedProvider,
   providerOptions,
@@ -2555,6 +2576,7 @@ function OnboardingByokSetupPanel({
   onApiKeyChange,
   onModelChange,
   onBaseUrlChange,
+  onAnthropicBaseUrlModeChange,
   modelOptions,
   testState,
   canTest,
@@ -2566,6 +2588,7 @@ function OnboardingByokSetupPanel({
   apiProtocol: ApiProtocol;
   apiKey: string;
   baseUrl: string;
+  anthropicBaseUrlMode: AnthropicBaseUrlMode;
   model: string;
   selectedProvider: KnownProvider | null;
   providerOptions: Array<{ value: string; label: string }>;
@@ -2577,6 +2600,7 @@ function OnboardingByokSetupPanel({
   onApiKeyChange: (apiKey: string) => void;
   onModelChange: (model: string) => void;
   onBaseUrlChange: (baseUrl: string) => void;
+  onAnthropicBaseUrlModeChange: (mode: AnthropicBaseUrlMode) => void;
   testState:
     | { status: 'idle' }
     | { status: 'running'; inputKey: string }
@@ -2673,6 +2697,23 @@ function OnboardingByokSetupPanel({
             onChange={(event) => onBaseUrlChange(event.target.value)}
           />
         </label>
+        {apiProtocol === 'anthropic' ? (
+          <OnboardingDropdown
+            label={t('settings.anthropicBaseUrlMode')}
+            placeholder={t('settings.anthropicBaseUrlModeRoot')}
+            value={anthropicBaseUrlMode}
+            options={[
+              { value: 'api-root', label: t('settings.anthropicBaseUrlModeRoot') },
+              { value: 'messages-endpoint', label: t('settings.anthropicBaseUrlModeMessages') },
+            ]}
+            onChange={(value) =>
+              onAnthropicBaseUrlModeChange(
+                value === 'messages-endpoint' ? 'messages-endpoint' : 'api-root',
+              )
+            }
+            placement="top"
+          />
+        ) : null}
         {modelOptions.length > 0 ? (
           <OnboardingDropdown
             label={t('settings.model')}
