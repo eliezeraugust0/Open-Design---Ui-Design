@@ -1,12 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
 
-function parseWorkerCount(value: string | undefined): number {
-  if (value == null || value.length === 0) return 2;
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    throw new Error(`OD_PLAYWRIGHT_WORKERS must be a positive integer, got: ${value}`);
-  }
-  return parsed;
+const daemonPort = Number(process.env.OD_PORT) || 17_456;
+const webPort = Number(process.env.OD_WEB_PORT) || 17_573;
+const baseURL = `http://127.0.0.1:${webPort}`;
+const namespace = process.env.OD_E2E_NAMESPACE || `playwright-${process.pid}`;
+const dataDir = process.env.OD_E2E_DATA_DIR || `e2e/ui/.od-data/${namespace}`;
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 export default defineConfig({
@@ -17,8 +18,11 @@ export default defineConfig({
   expect: {
     timeout: 10_000,
   },
-  fullyParallel: process.env.OD_PLAYWRIGHT_FULLY_PARALLEL === '1',
-  workers: parseWorkerCount(process.env.OD_PLAYWRIGHT_WORKERS),
+  // The webServer owns one daemon and one OD_DATA_DIR for the entire UI suite.
+  // Keep backend-mutating UI tests serialized until the harness can boot an
+  // isolated daemon/data directory per worker.
+  fullyParallel: false,
+  workers: 1,
   reporter: process.env.CI
     ? [
         ['github'],
@@ -34,8 +38,17 @@ export default defineConfig({
         ['junit', { outputFile: './ui/reports/junit.xml' }],
       ],
   use: {
+    baseURL,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
+  },
+  webServer: {
+    command: process.platform === 'win32'
+      ? `set "OD_DATA_DIR=${dataDir}" && pnpm --dir .. tools-dev run web --namespace ${namespace} --daemon-port ${daemonPort} --web-port ${webPort}`
+      : `OD_DATA_DIR=${shellQuote(dataDir)} pnpm --dir .. tools-dev run web --namespace ${shellQuote(namespace)} --daemon-port ${daemonPort} --web-port ${webPort}`,
+    url: baseURL,
+    reuseExistingServer: false,
+    timeout: 120_000,
   },
   projects: [
     {

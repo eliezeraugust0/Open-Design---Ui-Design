@@ -2034,6 +2034,162 @@ describe('FileViewer SVG artifacts', () => {
     expect(await screen.findByRole('menuitem', { name: /Copied!/i })).toBeTruthy();
   });
 
+  it('supports copying specific provider deployment links via the integrated copy dropdown', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'vercel-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'vercel-self',
+              url: 'https://vercel.example',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              createdAt: 1,
+              updatedAt: 2,
+            },
+            {
+              id: 'cloudflare-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'cloudflare-pages',
+              url: 'https://cloudflare.pages.dev',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              createdAt: 1,
+              updatedAt: 3,
+            },
+          ],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('fetch', fetchMock);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+
+    const copyShareLink = await screen.findByRole('menuitem', { name: /Copy share link/i });
+    expect(copyShareLink).toBeTruthy();
+    fireEvent.click(copyShareLink);
+    expect(writeText).toHaveBeenCalledWith('https://cloudflare.pages.dev');
+
+    const select = await screen.findByRole('combobox', { name: /Select deployment provider/i });
+    expect(select).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'vercel-self' } });
+
+    const copyShareLink2 = await screen.findByRole('menuitem', { name: /Copy share link/i });
+    fireEvent.click(copyShareLink2);
+    expect(writeText).toHaveBeenCalledWith('https://vercel.example');
+  });
+
+  it('supports selecting a specific provider deployment link for social sharing via the dropdown in the social share modal', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'vercel-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'vercel-self',
+              url: 'https://vercel.example',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              createdAt: 1,
+              updatedAt: 2,
+            },
+            {
+              id: 'cloudflare-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'cloudflare-pages',
+              url: 'https://cloudflare.pages.dev',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              createdAt: 1,
+              updatedAt: 3,
+            },
+          ],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+
+    const socialShareItem = await screen.findByRole('menuitem', { name: /SOCIAL SHARE/i });
+    expect(socialShareItem).toBeTruthy();
+    fireEvent.click(socialShareItem);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeTruthy();
+
+    const xLink = screen.getByRole('link', { name: 'X' }) as HTMLAnchorElement;
+    expect(xLink.href).toContain(encodeURIComponent('https://cloudflare.pages.dev'));
+
+    const select = screen.getByRole('combobox', { name: /Select deployment provider for social share/i });
+    expect(select).toBeTruthy();
+
+    fireEvent.change(select, { target: { value: 'vercel-self' } });
+
+    const xLinkUpdated = screen.getByRole('link', { name: 'X' }) as HTMLAnchorElement;
+    expect(xLinkUpdated.href).toContain(encodeURIComponent('https://vercel.example'));
+  });
+
   it('uses a ready Cloudflare custom domain for the share link', async () => {
     const file = baseFile({
       name: 'index.html',
@@ -2621,6 +2777,16 @@ describe('FileViewer SVG artifacts', () => {
           status: 'ready',
           createdAt: 1,
           updatedAt: 2,
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        return new Response(JSON.stringify({
+          providerId: 'vercel-self',
+          configured: true,
+          tokenMask: 'saved-token',
+          teamId: '',
+          teamSlug: '',
+          target: 'preview',
         }), { status: 200 });
       }
       return new Response(JSON.stringify({}), { status: 404 });

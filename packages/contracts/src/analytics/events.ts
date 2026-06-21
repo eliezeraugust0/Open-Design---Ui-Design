@@ -236,7 +236,12 @@ export type TrackingExportFormat =
   | 'markdown'
   | 'template'
   | 'share_link'
-  | 'share_page';
+  | 'share_page'
+  | 'vercel'
+  | 'cloudflare_pages'
+  | 'netlify'
+  | 'render'
+  | 'railway';
 
 export type TrackingResult = 'success' | 'failed';
 export type TrackingRunResult = 'success' | 'failed' | 'cancelled';
@@ -2866,7 +2871,12 @@ export interface ArtifactExportResultProps {
   project_kind: TrackingProjectKind | null;
 }
 
-export type TrackingDeployProvider = 'vercel' | 'cloudflare_pages';
+export type TrackingDeployProvider =
+  | 'vercel'
+  | 'cloudflare_pages'
+  | 'netlify'
+  | 'render'
+  | 'railway';
 
 // Fired from the deploy modal when a real publish attempt resolves — NOT when
 // the modal merely opens (that path is `artifact_export_result` with

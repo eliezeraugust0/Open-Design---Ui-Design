@@ -538,6 +538,15 @@ import {
   readCloudflarePagesDomain,
   VERCEL_PROVIDER_ID,
   writeDeployConfig,
+  NETLIFY_PROVIDER_ID,
+  deployToNetlify,
+  RENDER_PROVIDER_ID,
+  deployToRender,
+  RAILWAY_PROVIDER_ID,
+  deployToRailway,
+  checkRailwayDeploymentLinks,
+  checkNetlifyDeploymentLinks,
+  checkRenderDeploymentLinks,
 } from './deploy.js';
 import {
   allowedBrowserPorts,
@@ -5693,6 +5702,9 @@ export async function startServer({
   const deployDeps = {
     VERCEL_PROVIDER_ID,
     CLOUDFLARE_PAGES_PROVIDER_ID,
+    NETLIFY_PROVIDER_ID,
+    RENDER_PROVIDER_ID,
+    RAILWAY_PROVIDER_ID,
     isDeployProviderId,
     publicDeployConfigForProvider,
     readDeployConfig,
@@ -5714,6 +5726,12 @@ export async function startServer({
     publicDeployment,
     cloudflarePagesDeploymentMetadata,
     prepareDeployPreflight,
+    deployToNetlify,
+    deployToRender,
+    deployToRailway,
+    checkRailwayDeploymentLinks,
+    checkNetlifyDeploymentLinks,
+    checkRenderDeploymentLinks,
   };
   const mediaDeps = {
     MEDIA_PROVIDERS,
