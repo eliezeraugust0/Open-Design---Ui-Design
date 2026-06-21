@@ -506,6 +506,8 @@ export interface ExamplePreview {
 export interface AgentModelOption {
   id: string;
   label: string;
+  additionalSpeedTiers?: string[];
+  serviceTierOptions?: AgentModelOption[];
 }
 
 export type Surface = 'web' | 'image' | 'video' | 'audio';
