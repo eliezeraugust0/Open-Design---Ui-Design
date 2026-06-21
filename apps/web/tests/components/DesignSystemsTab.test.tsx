@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesignSystemSummary } from '@open-design/contracts';
 
 import { DesignSystemsTab } from '../../src/components/DesignSystemsTab';
+import { I18nProvider } from '../../src/i18n';
 
 vi.mock('../../src/providers/registry', async () => {
   const actual = await vi.importActual<typeof import('../../src/providers/registry')>(
@@ -127,6 +128,124 @@ describe('DesignSystemsTab', () => {
 
     expect(onPreview).toHaveBeenCalledWith('linear');
     expect(onOpenSystem).not.toHaveBeenCalledWith('linear');
+  });
+
+  it('localizes user-system dates and delete confirmation in Simplified Chinese', () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(
+      <I18nProvider initial="zh-CN">
+        <DesignSystemsTab
+          systems={[{ ...systems[0]!, updatedAt: undefined }]}
+          selectedId={null}
+          onSelect={() => {}}
+          onPreview={() => {}}
+          onCreate={() => {}}
+          onOpenSystem={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText('你 · 更新于 刚刚')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '删除 Acme Design System' }));
+
+    expect(confirmSpy).toHaveBeenCalledWith(
+      '删除“Acme Design System”？这会从此设备移除该设计体系草稿。',
+    );
+  });
+
+  it('uses the shared just-now label for missing user-system dates in other locales', () => {
+    render(
+      <I18nProvider initial="es-ES">
+        <DesignSystemsTab
+          systems={[{ ...systems[0]!, updatedAt: undefined }]}
+          selectedId={null}
+          onSelect={() => {}}
+          onPreview={() => {}}
+          onCreate={() => {}}
+          onOpenSystem={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText('Tú · actualizado justo ahora')).toBeTruthy();
+    expect(screen.queryByText(/just now/)).toBeNull();
+  });
+
+  it('formats user template dates with the active app locale', () => {
+    const templateCreatedAt = Date.parse('2026-05-13T03:19:00.000Z');
+    const expectedTemplateDate = new Intl.DateTimeFormat('es-ES', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(templateCreatedAt));
+
+    render(
+      <I18nProvider initial="es-ES">
+        <DesignSystemsTab
+          systems={[]}
+          templates={[
+            {
+              id: 'tpl-1',
+              name: 'Launch Template',
+              description: 'Reusable launch plan.',
+              files: [],
+              createdAt: templateCreatedAt,
+            },
+          ]}
+          selectedId={null}
+          onSelect={() => {}}
+          onPreview={() => {}}
+          onCreate={() => {}}
+          onOpenSystem={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Plantilla' }));
+
+    expect(screen.getByText('Launch Template')).toBeTruthy();
+    expect(screen.getByText(expectedTemplateDate)).toBeTruthy();
+    expect(screen.queryByText(/May 13/)).toBeNull();
+  });
+
+  it('shows the official library when there are no user-created design systems', () => {
+    render(
+        <DesignSystemsTab
+        systems={[systems[1]!]}
+        selectedId={null}
+        onSelect={() => {}}
+        onPreview={() => {}}
+        onCreate={() => {}}
+        onOpenSystem={() => {}}
+      />,
+    );
+
+    expect(screen.getByText('Linear')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Official presets' })).toBeTruthy();
+  });
+
+  it('does not show the official library when a status filter hides personal systems', () => {
+    render(
+      <DesignSystemsTab
+        systems={systems}
+        selectedId={null}
+        onSelect={() => {}}
+        onPreview={() => {}}
+        onCreate={() => {}}
+        onOpenSystem={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter design systems' }), {
+      target: { value: 'published' },
+    });
+
+    expect(screen.getByText(
+      'No design systems yet. Create one from real product context, review the draft, then publish it for future projects.',
+    )).toBeTruthy();
+    expect(screen.queryByText('Linear')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Official presets' })).toBeNull();
   });
 });
 
