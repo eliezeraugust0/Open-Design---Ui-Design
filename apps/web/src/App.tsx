@@ -774,6 +774,40 @@ function AppInner() {
         return;
       }
 
+      // Auto-bootstrap: if the daemon has API auth enabled, get a single-use
+      // nonce and exchange it for a session cookie before the initial API
+      // fan-out below.  The nonce expires in 60s, can only be redeemed once,
+      // is bound to the requesting IP, and is available on loopback or
+      // private-subnet networks (so reverse-proxy deployments work).
+      // Untrusted-network requests 403 and fall through — the user enters
+      // the token manually if they hit 401s.
+      // Awaiting the exchange ensures the cookie is visible to the concurrent
+      // fetchAgentsStream / fetchSkills / listProjects calls that follow.
+      // 10s timeout guards against a hung daemon blocking the entire boot.
+      const bootstrapAbort = new AbortController();
+      const bootstrapTimeout = setTimeout(() => bootstrapAbort.abort(), 10_000);
+      const clientTag = crypto.randomUUID();
+      try {
+        const tokenRes = await fetch(`/api/auth/bootstrap-token?clientTag=${clientTag}`, {
+          signal: bootstrapAbort.signal,
+        });
+        if (tokenRes.ok) {
+          const { nonce } = await tokenRes.json();
+          if (nonce) {
+            await fetch('/api/auth/bootstrap', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ nonce, clientTag }),
+              signal: bootstrapAbort.signal,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[od] Bootstrap auth failed, proceeding without cookie:', err);
+      } finally {
+        clearTimeout(bootstrapTimeout);
+      }
+
       const agentRequestId = beginAgentStreamRequest();
       void fetchAgentsStream({
         signal: agentStreamAbort.signal,

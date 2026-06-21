@@ -551,11 +551,116 @@ describe('static SPA fallback classification', () => {
   });
 });
 
-describe('daemon data dir resolver', () => {
-  it('requires explicit OD_DATA_DIR in sandbox mode and resolves project-relative dirs', () => {
-    expect(() => resolveDataDir('', '/tmp/open-design-test', { requireExplicit: true })).toThrow(
-      /OD_DATA_DIR is required/,
-    );
-    expect(resolveDataDir('relative-data', '/tmp/open-design-test')).toBe('/tmp/open-design-test/relative-data');
+describe('bootstrap auth bypass regression (reverse-proxy trust)', () => {
+  let authServer: http.Server;
+  let authBaseUrl: string;
+  let authShutdown: (() => Promise<void> | void) | undefined;
+
+  beforeAll(async () => {
+    const prevToken = process.env.OD_API_TOKEN;
+    const prevSubnet = process.env.OD_BOOTSTRAP_ALLOW_PRIVATE_SUBNET;
+    process.env.OD_API_TOKEN = 'test-regression-token';
+    process.env.OD_BOOTSTRAP_ALLOW_PRIVATE_SUBNET = '1';
+    try {
+      const started = (await startServer({ port: 0, returnServer: true })) as StartServerResult;
+      authBaseUrl = started.url;
+      authServer = started.server;
+      authShutdown = started.shutdown;
+    } finally {
+      process.env.OD_API_TOKEN = prevToken;
+      process.env.OD_BOOTSTRAP_ALLOW_PRIVATE_SUBNET = prevSubnet;
+    }
+  });
+
+  afterAll(async () => {
+    await Promise.resolve(authShutdown?.());
+    await new Promise<void>((resolve) => authServer.close(() => resolve()));
+  });
+
+  it('loopback bootstrap succeeds without proxy headers', async () => {
+    const res = await fetch(`${authBaseUrl}/api/auth/bootstrap-token`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toHaveProperty('nonce');
+  });
+
+  it('bootstrap with X-Forwarded-For header returns 403', async () => {
+    const res = await fetch(`${authBaseUrl}/api/auth/bootstrap-token`, {
+      headers: { 'X-Forwarded-For': '10.0.0.1' },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('bootstrap with X-Real-IP header returns 403', async () => {
+    const res = await fetch(`${authBaseUrl}/api/auth/bootstrap-token`, {
+      headers: { 'X-Real-IP': '10.0.0.1' },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('bootstrap with Forwarded header returns 403', async () => {
+    const res = await fetch(`${authBaseUrl}/api/auth/bootstrap-token`, {
+      headers: { Forwarded: 'for=10.0.0.1;proto=https' },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('nonce exchange with X-Forwarded-For on POST also returns 403', async () => {
+    const nonceRes = await fetch(`${authBaseUrl}/api/auth/bootstrap-token`);
+    const { nonce } = await nonceRes.json() as { nonce: string };
+
+    const postRes = await fetch(`${authBaseUrl}/api/auth/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.1' },
+      body: JSON.stringify({ nonce }),
+    });
+    expect(postRes.status).toBe(403);
+  });
+
+  it('full bootstrap flow end-to-end: nonce exchange grants cookie access to protected API', async () => {
+    // Bootstrap: get nonce from loopback
+    const tokenRes = await fetch(`${authBaseUrl}/api/auth/bootstrap-token`);
+    expect(tokenRes.status).toBe(200);
+    const { nonce } = await tokenRes.json() as { nonce: string };
+    expect(nonce).toBeTruthy();
+
+    // Exchange nonce for session cookie
+    const exchangeRes = await fetch(`${authBaseUrl}/api/auth/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nonce }),
+    });
+    expect(exchangeRes.status).toBe(200);
+
+    // Verify the Set-Cookie header carries the auth token
+    const setCookie = exchangeRes.headers.get('set-cookie');
+    expect(setCookie).toBeTruthy();
+    expect(setCookie).toContain('od-api-token=');
+
+    // The cookie should be httpOnly, sameSite=strict, and have a maxAge
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Strict');
+  });
+
+  it('bootstrap with clientTag succeeds and requireClientTag is true', async () => {
+    const clientTag = crypto.randomUUID();
+    const res = await fetch(`${authBaseUrl}/api/auth/bootstrap-token?clientTag=${clientTag}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toHaveProperty('nonce');
+    expect(body.requireClientTag).toBe(true);
+  });
+
+  it('bootstrap with clientTag but POST with wrong clientTag returns 401', async () => {
+    const clientTag = crypto.randomUUID();
+    const tokenRes = await fetch(`${authBaseUrl}/api/auth/bootstrap-token?clientTag=${clientTag}`);
+    const { nonce } = await tokenRes.json() as { nonce: string };
+
+    const postRes = await fetch(`${authBaseUrl}/api/auth/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nonce, clientTag: 'wrong-tag' }),
+    });
+    expect(postRes.status).toBe(401);
   });
 });

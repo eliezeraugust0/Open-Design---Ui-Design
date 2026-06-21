@@ -4,7 +4,7 @@ import express from 'express';
 import multer from 'multer';
 import JSZip from 'jszip';
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -3193,6 +3193,45 @@ function isLoopbackPeerAddress(address) {
   return false;
 }
 
+function isPrivateSubnetAddress(address) {
+  if (typeof address !== 'string') return false;
+  const normalized = address.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!normalized) return false;
+  if (normalized.startsWith('::ffff:')) return isPrivateSubnetAddress(normalized.slice('::ffff:'.length));
+  if (net.isIP(normalized) !== 4) return false;
+  const parts = normalized.split('.').map(Number);
+  if (parts[0] === 10) return true;
+  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+  if (parts[0] === 192 && parts[1] === 168) return true;
+  if (parts[0] === 169 && parts[1] === 254) return true;
+  return false;
+}
+
+function isProxiedRequest(req) {
+  return !!(req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.headers['forwarded']);
+}
+
+function verifyBearerOrCookieToken(req, apiToken) {
+  const auth = req.get('authorization') ?? '';
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(auth);
+  let presentedToken = match ? match[1] : '';
+  if (!presentedToken) {
+    const cookieHeader = req.headers.cookie || '';
+    for (const part of cookieHeader.split(';')) {
+      const eq = part.indexOf('=');
+      if (eq === -1) continue;
+      if (part.slice(0, eq).trim() === 'od-api-token') {
+        presentedToken = part.slice(eq + 1).trim();
+        break;
+      }
+    }
+  }
+  if (!presentedToken) return false;
+  const tokenBuf = Buffer.from(presentedToken);
+  const apiTokenBuf = Buffer.from(apiToken);
+  return tokenBuf.length === apiTokenBuf.length && timingSafeEqual(tokenBuf, apiTokenBuf);
+}
+
 const PROJECT_PREVIEW_SCOPE_TTL_MS = 60 * 60 * 1000;
 const PROJECT_PREVIEW_ASSET_PATH_RE = /^\/projects\/([^/]+)\/preview\/([^/]+)\/.+$/u;
 
@@ -4465,8 +4504,25 @@ export async function startServer({
   }
 
   const app = express();
+  app.disable('x-powered-by');
   installRouteRegistrationGuard(app);
   app.use(express.json({ limit: '4mb' }));
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    next();
+  });
+  // Configurable trust proxy — enable explicitly for reverse-proxy deployments.
+  // Without this, req.protocol and req.secure always return 'http'/'false',
+  // which breaks the bootstrap cookie Secure flag and OAuth redirect_uri.
+  // Set OD_TRUST_PROXY=1 (or the number of proxy hops) in the environment.
+  if (process.env.OD_TRUST_PROXY) {
+    app.set('trust proxy', Number(process.env.OD_TRUST_PROXY) || 1);
+  }
+
   const projectPreviewScopes = createProjectPreviewScopeRegistry();
 
   // Plan §3.K1 — bearer-token middleware.
@@ -4484,11 +4540,10 @@ export async function startServer({
   if (isApiTokenMiddlewareEnabled()) {
     const openProbePaths = new Set([
       '/health',
-      '/api/health',
       '/ready',
-      '/api/ready',
       '/version',
-      '/api/version',
+      '/auth/bootstrap',
+      '/auth/bootstrap-token',
     ]);
     app.use('/api', (req, res, next) => {
       if (openProbePaths.has(req.path)) return next();
@@ -4501,14 +4556,14 @@ export async function startServer({
           return next();
         }
       }
-      // Loopback short-circuit. We ignore the proxied X-Forwarded-For
-      // header here because a reverse proxy MUST always forward the
-      // bearer; the loopback bypass exists for the localhost desktop
-      // UI which has no proxy in the path.
-      if (isLoopbackPeerAddress(req.socket?.remoteAddress)) return next();
-      const auth = req.get('authorization') ?? '';
-      const match = /^Bearer\s+(\S+)\s*$/i.exec(auth);
-      if (!match || match[1] !== apiToken) {
+      // Loopback short-circuit — the localhost desktop UI has no
+      // proxy in the path so remoteAddress is the real client.  When
+      // forward headers (X-Forwarded-For etc.) are present the request
+      // came through a reverse proxy, in which case the daemon is
+      // exposed beyond localhost and must require the bearer token.
+      if (!isProxiedRequest(req) && isLoopbackPeerAddress(req.socket?.remoteAddress)) return next();
+      if (!verifyBearerOrCookieToken(req, apiToken)) {
+        console.warn('[od] API auth rejected:', req.socket?.remoteAddress, req.method, req.path);
         return res.status(401).json({
           error: { code: 'API_TOKEN_REQUIRED', message: 'Authorization: Bearer <OD_API_TOKEN> required' },
         });
@@ -5008,7 +5063,118 @@ export async function startServer({
   });
 
   if (fs.existsSync(STATIC_DIR)) {
-    app.use(express.static(STATIC_DIR));
+    const serveStatic = express.static(STATIC_DIR);
+    app.use((req, res, next) => {
+      serveStatic(req, res, next);
+    });
+  }
+
+  if (apiToken) {
+    /** @type {Map<string, { createdAt: number, clientTag: string }>} */
+    const bootstrapNonces = new Map();
+    const BOOTSTRAP_NONCE_TTL_MS = 60_000;
+    /** @type {Map<string, { count: number, resetAt: number }>} */
+    const bootstrapRateBuckets = new Map();
+    const BOOTSTRAP_RATE_LIMIT_MAX = 20;
+    const BOOTSTRAP_RATE_LIMIT_WINDOW_MS = 60_000;
+
+    function checkBootstrapRateLimit(key) {
+      const now = Date.now();
+      const bucket = bootstrapRateBuckets.get(key);
+      if (!bucket || now > bucket.resetAt) {
+        bootstrapRateBuckets.set(key, { count: 1, resetAt: now + BOOTSTRAP_RATE_LIMIT_WINDOW_MS });
+        return true;
+      }
+      if (bucket.count >= BOOTSTRAP_RATE_LIMIT_MAX) return false;
+      bucket.count++;
+      return true;
+    }
+
+    const bootstrapNonceCleanup = setInterval(() => {
+      const now = Date.now();
+      for (const [nonce, entry] of bootstrapNonces) {
+        if (now - entry.createdAt > BOOTSTRAP_NONCE_TTL_MS) bootstrapNonces.delete(nonce);
+      }
+      for (const [key, entry] of bootstrapRateBuckets) {
+        if (now > entry.resetAt) bootstrapRateBuckets.delete(key);
+      }
+    }, 30_000).unref();
+
+    const bootstrapAllowPrivateSubnet = process.env.OD_BOOTSTRAP_ALLOW_PRIVATE_SUBNET === '1';
+    function isBootstrapAllowed(req) {
+      if (isProxiedRequest(req)) return false;
+      const addr = req.socket?.remoteAddress;
+      if (isLoopbackPeerAddress(addr)) return true;
+      return bootstrapAllowPrivateSubnet && isPrivateSubnetAddress(addr);
+    }
+
+    app.get('/api/auth/bootstrap-token', (req, res) => {
+      if (!isBootstrapAllowed(req)) {
+        console.warn('[od] Bootstrap-token rejected: not allowed from', req.socket?.remoteAddress);
+        return res.status(403).json({
+          error: { code: 'BOOTSTRAP_TOKEN_NOT_AVAILABLE', message: 'Token bootstrap not available from this network' },
+        });
+      }
+      const rlKey = req.socket?.remoteAddress || 'unknown';
+      if (!checkBootstrapRateLimit(rlKey)) {
+        console.warn('[od] Bootstrap-token rate limited:', rlKey);
+        return res.status(429).json({
+          error: { code: 'RATE_LIMITED', message: 'Too many bootstrap requests. Try again later.' },
+        });
+      }
+      const nonce = randomUUID();
+      const clientTag = typeof req.query.clientTag === 'string' ? req.query.clientTag : '';
+      bootstrapNonces.set(nonce, { createdAt: Date.now(), clientTag });
+      res.json({ nonce, requireClientTag: !!clientTag });
+    });
+
+    app.post('/api/auth/bootstrap', (req, res) => {
+      if (!isBootstrapAllowed(req)) {
+        console.warn('[od] Bootstrap rejected: not allowed from', req.socket?.remoteAddress);
+        return res.status(403).json({
+          error: { code: 'BOOTSTRAP_NOT_AVAILABLE', message: 'Bootstrap not available from this network' },
+        });
+      }
+      const rlKey = req.socket?.remoteAddress || 'unknown';
+      if (!checkBootstrapRateLimit(rlKey)) {
+        console.warn('[od] Bootstrap rate limited:', rlKey);
+        return res.status(429).json({
+          error: { code: 'RATE_LIMITED', message: 'Too many bootstrap requests. Try again later.' },
+        });
+      }
+      const { nonce, clientTag = '' } = req.body || {};
+
+      if (!nonce || !bootstrapNonces.has(nonce)) {
+        console.warn('[od] Bootstrap POST invalid nonce from', req.socket?.remoteAddress);
+        return res.status(401).json({
+          error: { code: 'BOOTSTRAP_NONCE_REQUIRED', message: 'Valid bootstrap nonce required' },
+        });
+      }
+      const entry = bootstrapNonces.get(nonce);
+      if (entry.clientTag && entry.clientTag !== clientTag) {
+        bootstrapNonces.delete(nonce);
+        console.warn('[od] Bootstrap nonce clientTag mismatch from', req.socket?.remoteAddress);
+        return res.status(401).json({
+          error: { code: 'BOOTSTRAP_NONCE_BOUND', message: 'Bootstrap nonce bound to a different client request' },
+        });
+      }
+      if (Date.now() - entry.createdAt > BOOTSTRAP_NONCE_TTL_MS) {
+        bootstrapNonces.delete(nonce);
+        return res.status(401).json({
+          error: { code: 'BOOTSTRAP_NONCE_EXPIRED', message: 'Bootstrap nonce expired' },
+        });
+      }
+      bootstrapNonces.delete(nonce);
+      const cookieSecure = process.env.OD_PUBLIC_BASE_URL?.startsWith('https://') ?? (req.secure || false);
+      res.cookie('od-api-token', apiToken, {
+        httpOnly: true,
+        sameSite: 'strict',
+        path: '/',
+        secure: cookieSecure,
+        maxAge: 24 * 60 * 60 * 1000,
+      });
+      res.json({ ok: true });
+    });
   }
 
   app.get('/api/health', async (_req, res) => {
@@ -5089,7 +5255,7 @@ export async function startServer({
   // host / port the server is bound to plus the data dir,
   // so `od daemon status --json` can render a one-shot health snapshot
   // without depending on /api/version's content shape.
-  app.get('/api/daemon/status', async (_req, res) => {
+  app.get('/api/daemon/status', requireLocalDaemonRequest, async (_req, res) => {
     const versionInfo = await readCurrentAppVersionInfo();
     res.json({
       ok: true,
@@ -5119,7 +5285,7 @@ export async function startServer({
   // version (the user_version PRAGMA we use for migrations), and
   // per-table row counts. Useful for ops sanity-checking
   // deployments + comparing 'expected' vs. 'actual' table rosters.
-  app.get('/api/daemon/db', async (_req, res) => {
+  app.get('/api/daemon/db', requireLocalDaemonRequest, async (_req, res) => {
     try {
       const { inspectSqliteDatabase } = await import('./storage/db-inspect.js');
       const file = path.join(RUNTIME_DATA_DIR, 'app.sqlite');
@@ -5948,9 +6114,23 @@ export async function startServer({
     paths: pathDeps,
     projects: { getProject: (id: string) => getProject(db, id) },
   });
-  app.use('/artifacts', express.static(ARTIFACTS_DIR));
+  const apiTokenStaticGuard = isApiTokenMiddlewareEnabled()
+    ? (req, res, next) => {
+        if (!isProxiedRequest(req) && isLoopbackPeerAddress(req.socket?.remoteAddress)) return next();
+        if (!verifyBearerOrCookieToken(req, apiToken)) {
+          console.warn('[od] Static guard auth rejected:', req.socket?.remoteAddress, req.method, req.path);
+          return res.status(401).json({
+            error: { code: 'API_TOKEN_REQUIRED', message: 'Authorization: Bearer <OD_API_TOKEN> required' },
+          });
+        }
+        next();
+      }
+    : (_req, _res, next) => next();
+
+  app.use('/artifacts', apiTokenStaticGuard, express.static(ARTIFACTS_DIR));
   app.use(
     PLUGIN_PREVIEWS_ROUTE,
+    apiTokenStaticGuard,
     express.static(PLUGIN_PREVIEWS_DIR, { maxAge: '1d', immutable: false }),
   );
   registerDeployRoutes(app, {
@@ -5979,7 +6159,7 @@ export async function startServer({
     handoff: handoffDeps,
   });
   registerDeploymentCheckRoutes(app, { db, http: httpDeps, deploy: deployDeps });
-  app.use('/frames', express.static(FRAMES_DIR));
+  app.use('/frames', apiTokenStaticGuard, express.static(FRAMES_DIR));
   registerProjectExportRoutes(app, {
     db,
     http: httpDeps,
@@ -11882,9 +12062,8 @@ export async function startServer({
         // address so remote callers and the sidecar use the correct URL.
         const reportHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
         const url = `http://${reportHost}:${resolvedPort}`;
-        if (!returnServer) {
-          console.log(`[od] daemon listening on ${url}`);
-        }
+        const reachable = host === '0.0.0.0' || host === '::' ? `http://127.0.0.1:${resolvedPort}` : null;
+        console.log(`[od] daemon listening on http://${host}:${resolvedPort}${reachable ? ` (reachable at ${reachable})` : ''}`);
         daemonUrl = url;
         resolve(returnServer ? {
           url,
