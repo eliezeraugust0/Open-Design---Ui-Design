@@ -154,6 +154,24 @@ describe('syncConfigToDaemon', () => {
       telemetry: { metrics: true, content: true, artifactManifest: false },
     });
   });
+
+  it('includes updateInstallMode in the PUT body when set to manual', async () => {
+    // Blocker A: syncConfigToDaemon must include updateInstallMode in the
+    // prefs object it PUTs. Without the fix the field is absent from the
+    // assembled prefs and this assertion fails.
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await syncConfigToDaemon({
+      ...DEFAULT_CONFIG,
+      updateInstallMode: 'manual',
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      updateInstallMode: 'manual',
+    });
+  });
 });
 
 describe('syncMediaProvidersToDaemon', () => {
@@ -168,6 +186,38 @@ describe('syncMediaProvidersToDaemon', () => {
     await expect(
       syncMediaProvidersToDaemon({}, { force: true, throwOnError: true }),
     ).rejects.toThrow('Media config save failed');
+  });
+});
+
+describe('mergeDaemonConfig — updateInstallMode round-trip', () => {
+  // Blocker A: mergeDaemonConfig must carry updateInstallMode from the daemon
+  // config into the local config. Without the implementation the field is
+  // simply absent from AppConfigPrefs and the merge function never touches it.
+
+  it('copies updateInstallMode from daemon config when the daemon sets it to manual', () => {
+    // Cast the daemon fixture to any so that the missing contract type field
+    // doesn't cause a compile error — the test must be a runtime assertion
+    // failure, not a type error.
+    const merged = mergeDaemonConfig(DEFAULT_CONFIG, {
+      agentId: 'claude',
+      updateInstallMode: 'manual',
+    } as Parameters<typeof mergeDaemonConfig>[1]);
+
+    expect(merged.updateInstallMode).toBe('manual');
+  });
+
+  it('clears the local updateInstallMode when a present daemon config omits the field', () => {
+    const localWithPref = { ...DEFAULT_CONFIG, updateInstallMode: 'manual' as const };
+
+    const merged = mergeDaemonConfig(localWithPref, { agentId: 'claude' });
+
+    // When the daemon config is present (successful GET) but omits
+    // updateInstallMode, the daemon is authoritative for this key and omission
+    // means "automatic" (unset). The local value must be cleared to undefined.
+    // Without this, App.tsx bootstrap calls syncConfigToDaemon(next) which
+    // writes stale 'manual' back to the daemon, undoing a CLI `od config unset
+    // updateInstallMode`.
+    expect(merged.updateInstallMode).toBeUndefined();
   });
 });
 

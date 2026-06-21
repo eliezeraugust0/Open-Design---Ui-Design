@@ -783,6 +783,11 @@ export function mergeDaemonConfig(
   if (daemonConfig.defaultProjectLocationId !== undefined) {
     next.defaultProjectLocationId = daemonConfig.defaultProjectLocationId ?? 'default';
   }
+  // Daemon is authoritative for updateInstallMode: a present daemon config
+  // that omits the field means the preference is unset (⇒ automatic), so
+  // clear any stale local value. Otherwise a CLI `od config unset` would be
+  // undone by App.tsx bootstrap re-syncing a stale 'manual' back to the daemon.
+  next.updateInstallMode = daemonConfig.updateInstallMode;
   return next;
 }
 
@@ -900,6 +905,7 @@ export async function syncConfigToDaemon(
     customInstructions: config.customInstructions ?? null,
     projectLocations: config.projectLocations ?? [],
     defaultProjectLocationId: config.defaultProjectLocationId ?? 'default',
+    ...(config.updateInstallMode !== undefined && { updateInstallMode: config.updateInstallMode }),
   };
   try {
     const response = await fetch('/api/app-config', {
